@@ -365,11 +365,849 @@ index 0e22944..c604633 100644
              commands::ai_api_proxy,
              commands::capture_screenshot,
              desktop_settings::get_desktop_settings,
+diff --git a/src-tauri/src/tray/actions.rs b/src-tauri/src/tray/actions.rs
+index 1658783..55dc5e2 100644
+--- a/src-tauri/src/tray/actions.rs
++++ b/src-tauri/src/tray/actions.rs
+@@ -6,7 +6,6 @@ const RECOVERY_TIMEOUT: Duration = Duration::from_secs(30);
+ // The addresses of the support line (help page of the popup menu and the native menu's 帮助 submenu). The website follows the menu language (.cn for Chinese); the Bilibili channel is one address;
+ // the sponsor pages are the 爱发电 pages of config/sponsors.js (a Panel test compares them).
+ const BILIBILI_URL: &str = "https://space.bilibili.com/3747591091129910";
+-const STAR_URL: &str = "https://github.com/AlkaidLab/foundation-sunshine";
+ 
+ fn site_url(locale: &str) -> &'static str {
+     if locale.to_ascii_lowercase().starts_with("zh") {
+@@ -102,7 +101,6 @@ pub fn handle_tray_menu_event<R: Runtime + 'static>(app: &AppHandle<R>, menu_id:
+             let _ = windows::open_about_window(app);
+         }
+         // 反馈问题…: the main panel opens the one feedback panel (the same panel every other entry opens)
+-        "feedback" => open_main_panel_and_emit(app, "feedback", "open-feedback", serde_json::json!({})),
+         "shutdown" => shutdown_sunshine(app),
+         "lang_zh" => switch_tray_locale(app, "zh"),
+         "lang_en" => switch_tray_locale(app, "en"),
+@@ -117,7 +115,6 @@ pub fn handle_tray_menu_event<R: Runtime + 'static>(app: &AppHandle<R>, menu_id:
+         // the support line of 帮助 (m3e SUPPORT_ROW) and the same entries in the native menu: opened with the same opener as the project links above
+         "visit_site" => utils::open_url_in_browser(site_url(&get_current_locale())),
+         "visit_bilibili" => utils::open_url_in_browser(BILIBILI_URL),
+-        "star_github" => utils::open_url_in_browser(STAR_URL),
+         "sponsor_qiin" => utils::open_url_in_browser("https://www.ifdian.net/a/qiin2333"),
+         "sponsor_yundi339" => utils::open_url_in_browser("https://www.ifdian.net/a/Yundi339"),
+         "sponsor_skyhua" => utils::open_url_in_browser("https://ifdian.net/a/skyhua"),
+@@ -658,6 +655,10 @@ fn check_for_updates<R: Runtime>(app: &AppHandle<R>) {
+                 update::save_last_check_time(&app_handle);
+             }
+             Err(e) => {
++                if e == "ETERNAL_RELEASES_PRIVATE_OR_UNAVAILABLE" {
++                    utils::open_url_in_browser("https://github.com/Wildlx3/sunshinev-modificado/releases");
++                    return;
++                }
+                 error!("❌ 检查更新失败: {}", e);
+                 emit_to_main_when_ready(
+                     &app_handle,
+@@ -807,11 +808,8 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn the_feedback_and_connect_entries_use_the_helper_and_never_send_the_event_themselves() {
+-        let feedback = SRC.find("\"feedback\" =>").expect("the feedback arm");
+-        let arm = &SRC[feedback..SRC[feedback..].find("\n        \"shutdown\"").map_or(SRC.len(), |e| feedback + e)];
+-        assert!(arm.contains("open_main_panel_and_emit(app, \"feedback\", \"open-feedback\""), "{arm}");
+-        assert!(!arm.contains("emit_to_main_when_ready"));
++    fn only_connect_remains_without_the_report_action() {
++        assert!(!SRC.contains("\"feedback\" =>"));
+         let connect = body_of("open_connect_dialog");
+         assert!(connect.contains("open_main_panel_and_emit(app, \"connect\", \"open-connect\""));
+         assert!(!connect.contains("emit_to_main_when_ready"));
+diff --git a/src-tauri/src/tray/menu.rs b/src-tauri/src/tray/menu.rs
+index 95d75b3..17aedbf 100644
+--- a/src-tauri/src/tray/menu.rs
++++ b/src-tauri/src/tray/menu.rs
+@@ -418,7 +418,6 @@ pub(super) fn build_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<M
+ 
+     let check_update = MenuItem::with_id(app, "check_update", s.check_update, true, None::<&str>)?;
+     let about = MenuItem::with_id(app, "about", s.about, true, None::<&str>)?;
+-    let feedback = MenuItem::with_id(app, "feedback", s.feedback, true, None::<&str>)?;
+     let help_separator = PredefinedMenuItem::separator(app)?;
+     let star_project = MenuItem::with_id(app, "star_project", s.star_project, true, None::<&str>)?;
+     let visit_project_sunshine = MenuItem::with_id(
+@@ -439,7 +438,6 @@ pub(super) fn build_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<M
+     let support_separator = PredefinedMenuItem::separator(app)?;
+     let visit_site = MenuItem::with_id(app, "visit_site", s.visit_site, true, None::<&str>)?;
+     let visit_bilibili = MenuItem::with_id(app, "visit_bilibili", s.visit_bilibili, true, None::<&str>)?;
+-    let star_github = MenuItem::with_id(app, "star_github", s.star_github, true, None::<&str>)?;
+     let sponsor_qiin = MenuItem::with_id(app, "sponsor_qiin", "qiin2333", true, None::<&str>)?;
+     let sponsor_yundi339 = MenuItem::with_id(app, "sponsor_yundi339", "Yundi339", true, None::<&str>)?;
+     let sponsor_skyhua = MenuItem::with_id(app, "sponsor_skyhua", "skyhua0224", true, None::<&str>)?;
+@@ -460,7 +458,6 @@ pub(super) fn build_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<M
+         &[
+             &check_update,
+             &about,
+-            &feedback,
+             &help_separator,
+             &star_project,
+             &visit_project_sunshine,
+@@ -468,7 +465,6 @@ pub(super) fn build_tray_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<M
+             &support_separator,
+             &visit_site,
+             &visit_bilibili,
+-            &star_github,
+             &sponsor_submenu,
+         ],
+     )?;
+diff --git a/src-tauri/src/tray/popup_input.rs b/src-tauri/src/tray/popup_input.rs
+index 979130f..3320d7e 100644
+--- a/src-tauri/src/tray/popup_input.rs
++++ b/src-tauri/src/tray/popup_input.rs
+@@ -28,11 +28,11 @@ const FAILURES_BEFORE_NATIVE: u32 = 2;
+ const WINDOW_WAIT: Duration = Duration::from_millis(12_000);
+ 
+ /// Every item id of the native menu (menu.rs) except the containers: what the three menus can send back, and all that `tray_popup_act` accepts.
+-pub(super) const ITEM_IDS: [&str; 46] = [
++pub(super) const ITEM_IDS: [&str; 44] = [
+     "tray_status", "recover_service", "tray_notification_action", "open_main_panel", "connect_device", "download_client", "open_desktop", "auto_start", "open_sunshine", "vdd_settings", "vdd_create",
+     "vdd_close", "vdd_toggle_keep_enabled", "vdd_toggle_headless_create", "reset_display", "show_toolbar", "host_performance", "rtss_control", "web_stream", "log_console", "debug_page", "lang_zh",
+-    "lang_en", "lang_ja", "prevent_sleep", "restart_user_mode", "import_config", "export_config", "reset_config", "clear_cache", "check_update", "about", "feedback", "star_project", "visit_project_sunshine",
+-    "visit_project_moonlight", "visit_site", "visit_bilibili", "star_github", "sponsor_qiin", "sponsor_yundi339", "sponsor_skyhua", "sponsor_wechat", "sponsor_github", "restart", "shutdown",
++    "lang_en", "lang_ja", "prevent_sleep", "restart_user_mode", "import_config", "export_config", "reset_config", "clear_cache", "check_update", "about", "star_project", "visit_project_sunshine",
++    "visit_project_moonlight", "visit_site", "visit_bilibili", "sponsor_qiin", "sponsor_yundi339", "sponsor_skyhua", "sponsor_wechat", "sponsor_github", "restart", "shutdown",
+ ];
+ 
+ /// Whether the icon carries the native menu now: the person asked for it, the menu window failed twice in a row, or WebView2 would not make the window at all (it is switched off, or every attempt of
+@@ -348,13 +348,11 @@ pub(super) fn labels(s: &TrayStrings) -> Value {
+     put("clear_cache", s.clear_cache);
+     put("check_update", s.check_update);
+     put("about", s.about);
+-    put("feedback", s.feedback);
+     put("star_project", s.star_project);
+     put("visit_project_sunshine", s.visit_project_sunshine);
+     put("visit_project_moonlight", s.visit_project_moonlight);
+     put("visit_site", s.visit_site);
+     put("visit_bilibili", s.visit_bilibili);
+-    put("star_github", s.star_github);
+     put("sponsor_qiin", "qiin2333");
+     put("sponsor_yundi339", "Yundi339");
+     put("sponsor_skyhua", "skyhua0224");
+@@ -988,7 +986,7 @@ mod tests {
+ 
+     #[test]
+     fn the_item_ids_are_the_ids_menu_rs_builds() {
+-        assert_eq!(ITEM_IDS.len(), 46);
++        assert_eq!(ITEM_IDS.len(), 44);
+         for id in ITEM_IDS {
+             assert!(MENU.contains(&format!("\"{id}\"")), "menu.rs has no '{id}'");
+         }
 diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
-index a321545..01cb56f 100644
+index a321545..d420ea0 100644
 --- a/src-tauri/src/update.rs
 +++ b/src-tauri/src/update.rs
-@@ -3780,7 +3780,7 @@ pub fn init_update_preferences(app: &tauri::AppHandle) -> Result<(), Box<dyn std
+@@ -399,61 +399,44 @@ pub async fn check_for_updates_internal(
+     check_for_updates_in_channel(manual, channel).await
+ }
+ 
+-async fn check_for_updates_in_channel(
+-    manual: bool,
+-    channel: UpdateChannel,
+-) -> Result<Option<UpdateInfo>, String> {
+-    info!(
+-        "🔍 开始检查更新... (通道: {})",
+-        channel_description(channel)
+-    );
+-
+-    // 获取当前 Sunshine 版本
+-    // Without the installed version nothing can be compared: "0.0.0" made every release look like an update (a false "update available").
+-    let current_version = known_current_version(get_current_sunshine_version().await)?;
+-
+-    let catalog = resolve_catalog(channel).await?;
+-    let candidate = select_compatible_candidate(&catalog, channel)
+-        .ok_or_else(|| format!("未找到包含 {} 更新资产的发布版本", preferred_asset_type()))?;
+-
+-    info!(
+-        "📊 当前 Sunshine 版本: {}, 候选版本: {} ({})",
+-        current_version,
+-        candidate.version,
+-        if candidate.prerelease {
+-            "预发布"
+-        } else {
+-            "稳定版"
+-        }
+-    );
+-
+-    note_seen_update(candidate_is_newer_than(&current_version, &candidate).then(|| candidate.version.clone()));
+-    if !candidate_is_newer_than(&current_version, &candidate) {
+-        let note = up_to_date_note(&current_version, &catalog, channel);
+-        match (note, catalog.prerelease_unavailable.as_deref()) {
+-            (Some(UpToDateNote::PrereleaseUnavailable), reason) => {
+-                // Nothing newer was found, but the prerelease side could not be asked: "up to date" would be a claim the check cannot make.
+-                let reason = reason.unwrap_or("unknown");
+-                warn!("⚠️ 预发布信息此刻取不到，不能断言已是最新: {reason}");
+-                if manual {
+-                    return Err(format!("{PRERELEASE_UNAVAILABLE_ERROR}: {reason}"));
+-                }
+-            }
+-            (Some(UpToDateNote::InstalledPrereleaseNoNewer), _) => {
+-                info!("当前是预发布版本 {current_version}，没有更新的版本");
+-            }
+-            (None, _) => {}
+-        }
+-        if manual {
+-            let mut info = create_update_info(&candidate);
+-            info.is_latest = true;
+-            info.latest_note = note.map(|note| note.code().to_string());
+-            return Ok(Some(info));
++const PATCH_VERSION: &str = "1.0.0";
++const PATCH_RELEASES: &str = "https://github.com/Wildlx3/sunshinev-modificado/releases";
++
++fn patch_version(tag: &str) -> Option<[u32; 3]> {
++    let mut parts = tag.strip_prefix('v').unwrap_or(tag).split('.');
++    let mut key = [0; 3];
++    for number in &mut key {
++        let part = parts.next()?;
++        if part.len() > 9 || (part.len() > 1 && part.starts_with('0')) || !part.bytes().all(|c| c.is_ascii_digit()) {
++            return None;
+         }
+-        return Ok(None);
++        *number = part.parse().ok()?;
+     }
++    parts.next().is_none().then_some(key)
++}
+ 
+-    Ok(Some(create_update_info(&candidate)))
++async fn check_for_updates_in_channel(
++    manual: bool,
++    _channel: UpdateChannel,
++) -> Result<Option<UpdateInfo>, String> {
++    if !manual { return Ok(None); }
++    let release: serde_json::Value = metadata::fetch_github_json(
++        "https://api.github.com/repos/Wildlx3/sunshinev-modificado/releases/latest"
++    ).await.map_err(|_| "ETERNAL_RELEASES_PRIVATE_OR_UNAVAILABLE".to_string())?;
++    let tag = release["tag_name"].as_str().unwrap_or_default();
++    let version = patch_version(tag).ok_or("ETERNAL_RELEASES_PRIVATE_OR_UNAVAILABLE")?;
++    if release["draft"] != false || release["prerelease"] != false {
++        return Err("ETERNAL_RELEASES_PRIVATE_OR_UNAVAILABLE".into());
++    }
++    let newer = version > patch_version(PATCH_VERSION).ok_or("Invalid patch version")?;
++    note_seen_update(newer.then(|| tag.to_string()));
++    Ok(Some(UpdateInfo {
++        version: tag.to_string(), release_notes: String::new(),
++        download_url: None, download_fallback_url: None, download_name: None,
++        download_size: None, download_sha256: None, download_type: None,
++        release_page: format!("{PATCH_RELEASES}/tag/{tag}"),
++        is_latest: !newer, latest_note: None,
++    }))
+ }
+ 
+ /// 获取当前时间戳（秒）
+@@ -1659,15 +1642,7 @@ pub async fn update_mirrorchyan_check(
+     current_version: String,
+     channel: String,
+ ) -> serde_json::Value {
+-    let current_version: String = current_version.chars().take(128).collect();
+-    let channel = mirrorchyan::normalize_channel(&channel);
+-    let cdk = read_stored_cdk().await;
+-    let answer = mirrorchyan::check(&current_version, cdk.as_deref(), channel).await;
+-    info!("Mirror酱 检查: {}", mirrorchyan::log_summary(&answer));
+-    serde_json::json!({
+-        "status": answer.status,
+-        "json": mirrorchyan::sanitize_body(&answer),
+-    })
++    serde_json::json!({ "status": 403, "json": null })
+ }
+ 
+ /// Tauri命令：保存更新来源（auto|cnb|github|mirror）到 update_preferences.json。
+@@ -2367,410 +2342,7 @@ pub async fn download_update(
+     only_source: Option<String>,
+     app_handle: AppHandle,
+ ) -> Result<serde_json::Value, DownloadCommandError> {
+-    validate_download_url(&url, Some(&filename)).map_err(|detail| {
+-        DownloadCommandError::new(DownloadErrorCode::FilePreparationFailed, detail)
+-    })?;
+-    validate_download_filename(&filename).map_err(|detail| {
+-        DownloadCommandError::new(DownloadErrorCode::FilePreparationFailed, detail)
+-    })?;
+-    if asset_type.as_deref() != Some("windows-x64-installer") {
+-        return Err(DownloadCommandError::new(
+-            DownloadErrorCode::FilePreparationFailed,
+-            "Panel 只支持 Windows Installer 安装包，不下载 Portable 压缩包".to_string(),
+-        ));
+-    }
+-    if !is_supported_installer_filename(&filename) {
+-        return Err(DownloadCommandError::new(
+-            DownloadErrorCode::FilePreparationFailed,
+-            "Panel 只支持 Windows Installer .exe 安装包".to_string(),
+-        ));
+-    }
+-    let expected_sha256 = expected_sha256
+-        .as_deref()
+-        .and_then(normalize_sha256)
+-        .ok_or_else(|| {
+-            DownloadCommandError::new(
+-                DownloadErrorCode::FilePreparationFailed,
+-                "更新 metadata 缺少有效 SHA-256".to_string(),
+-            )
+-        })?;
+-    if let Some(fallback_url) = fallback_url.as_deref() {
+-        validate_download_url(fallback_url, Some(&filename)).map_err(|detail| {
+-            DownloadCommandError::new(DownloadErrorCode::FilePreparationFailed, detail)
+-        })?;
+-    }
+-
+-    info!("📥 开始下载更新: {}", filename);
+-
+-    cleanup_old_installers();
+-
+-    let download_dir = std::env::temp_dir();
+-    let file_path = download_dir.join(&filename);
+-    let partial_path = download_dir.join(format!("{}.part", filename));
+-    let window = app_handle.get_webview_window("main");
+-
+-    // 安装包已完整下载（例如用户在上次确认框点了取消）时直接复用
+-    if let Some(cached_path) = find_cached_installer_verified(
+-        &filename,
+-        expected_size,
+-        Some(&expected_sha256),
+-        asset_type.as_deref(),
+-    ) {
+-        info!("♻️ 已存在完整安装包，跳过下载: {}", filename);
+-        write_update_cache_marker(
+-            &filename,
+-            fs::metadata(&cached_path).map(|m| m.len()).unwrap_or(0),
+-        );
+-        return Ok(serde_json::json!({
+-            "success": true,
+-            "file_path": cached_path.to_string_lossy().to_string(),
+-            "cached": true,
+-        }));
+-    }
+-
+-    remove_file_if_exists(
+-        &partial_path,
+-        DownloadErrorCode::FilePreparationFailed,
+-        "清理旧的临时下载文件",
+-    )?;
+-
+-    set_download_status(|status| {
+-        *status = UpdateDownloadStatus {
+-            active: true,
+-            phase: "connecting".to_string(),
+-            filename: filename.clone(),
+-            version: target_version.clone(),
+-            sha256: Some(expected_sha256.clone()),
+-            size: expected_size.filter(|size| *size > 0),
+-            ..Default::default()
+-        };
+-    });
+-    crate::tray::set_transient_tooltip(
+-        &app_handle,
+-        Some(crate::tray::download_progress_tooltip(0)),
+-    );
+-
+-    // 来源为 mirror 且 CDK 有效时，Mirror酱 的下载地址排在最前；
+-    // 任何失败（无 CDK、CDK 错误、离线、地址不合规）都静默回退 CNB → GitHub。
+-    // `only_source = "github"`：人选了「改用 GitHub 下载」，只走 GitHub，不问 Mirror酱 也不问 CNB。
+-    let github_only = only_source.as_deref() == Some("github");
+-    let source_preference = preferences::update_source(&app_handle);
+-    let mirror_chosen = !github_only && source_preference == "mirror";
+-    let (mirror_candidate, mut mirror_miss) = if mirror_chosen {
+-        mirror_download_candidate(&app_handle, target_version.as_deref()).await
+-    } else {
+-        (None, None)
+-    };
+-    if let Some(miss) = mirror_miss {
+-        set_download_status(|status| status.fallback_reason = Some(miss.word().to_string()));
+-    }
+-    let mut offers: Vec<sources::Offer> =
+-        download_candidates(mirror_candidate, &url, fallback_url.as_deref())
+-            .iter()
+-            .map(|candidate| sources::Offer::from_release_url(candidate.name, &candidate.url))
+-            .collect();
+-    if github_only {
+-        offers.retain(|offer| offer.name == "GitHub");
+-    }
+-    // The release came from GitHub alone (CNB did not list it when the check ran, or the check read GitHub directly): ask CNB now whether it
+-    // lists exactly this release, with its own size and SHA-256, before the download starts. A CNB that has not synced it is skipped with its reason.
+-    let mut skipped = Vec::new();
+-    let wants_cnb_probe = !github_only
+-        && source_preference != "github"
+-        && !offers.iter().any(|offer| offer.name == "CNB")
+-        && metadata::current_locale_is_chinese().await;
+-    if wants_cnb_probe {
+-        match probe_cnb_offer(&filename).await {
+-            Ok(offer) => {
+-                let at = offers
+-                    .iter()
+-                    .position(|existing| existing.name == "GitHub")
+-                    .unwrap_or(offers.len());
+-                offers.insert(at, offer);
+-            }
+-            Err(reason) => skipped.push(reason),
+-        }
+-    }
+-    let target = sources::Target {
+-        tag: target_version.clone().filter(|tag| !tag.trim().is_empty()),
+-        size: expected_size.filter(|size| *size > 0),
+-        sha256: expected_sha256.clone(),
+-    };
+-    let plan = sources::plan(&target, offers, &sources::bad_for(&expected_sha256));
+-    skipped.extend(plan.skipped);
+-    for reason in &skipped {
+-        info!(
+-            "下载来源 {} 不用于本次更新（原因: {:?}，它列出的版本: {}）",
+-            reason.source,
+-            reason.reason,
+-            reason.listed.as_deref().unwrap_or("-")
+-        );
+-    }
+-    set_download_status(|status| status.skipped = skipped.clone());
+-    if plan.usable.is_empty() {
+-        let detail = format!(
+-            "no source lists release {}: {}",
+-            target_version.as_deref().unwrap_or("-"),
+-            skipped
+-                .iter()
+-                .map(|reason| format!("{} ({:?})", reason.source, reason.reason))
+-                .collect::<Vec<_>>()
+-                .join(", ")
+-        );
+-        set_download_status(|status| {
+-            status.active = false;
+-            status.phase = "error".to_string();
+-            status.error = Some(detail.clone());
+-        });
+-        crate::tray::set_transient_tooltip(
+-            &app_handle,
+-            Some(crate::tray::download_failed_tooltip().to_string()),
+-        );
+-        clear_tooltip_later(app_handle.clone(), Duration::from_secs(20));
+-        return Err(
+-            DownloadCommandError::new(DownloadErrorCode::NoVerifiedSource, detail)
+-                .with_skipped(skipped),
+-        );
+-    }
+-    let candidates: Vec<github_download::DownloadCandidate> = plan
+-        .usable
+-        .iter()
+-        .map(|offer| github_download::DownloadCandidate {
+-            name: offer.name,
+-            url: offer.url.clone(),
+-        })
+-        .collect();
+-
+-    let mut last_progress_percent = 0;
+-    let mut last_tooltip_percent = 0u32;
+-    let mut last_tooltip_at = std::time::Instant::now();
+-    let outcome = github_download::download_to_file_from_candidates(
+-        DownloadRequest {
+-            url: &candidates[0].url,
+-            destination: &partial_path,
+-            expected_size: expected_size.filter(|size| *size > 0),
+-            expected_sha256: Some(&expected_sha256),
+-            max_size: expected_size.filter(|size| *size > 0),
+-            user_agent: "Sunshine-Control-Panel updater",
+-            connect_timeout: DEFAULT_CONNECT_TIMEOUT,
+-            response_timeout: DEFAULT_RESPONSE_TIMEOUT,
+-            idle_timeout: DEFAULT_IDLE_TIMEOUT,
+-            overall_timeout: Some(Duration::from_secs(30 * 60)),
+-        },
+-        &candidates,
+-        |event| {
+-            match event.phase {
+-                DownloadAttemptPhase::Connecting => {
+-                    last_progress_percent = 0;
+-                    set_download_status(|status| {
+-                        status.phase = "connecting".to_string();
+-                        status.progress = 0;
+-                        status.total = event.total;
+-                    });
+-                    if let Some(win) = window.as_ref() {
+-                        emit_download_progress(
+-                            win,
+-                            0,
+-                            event.total,
+-                            0,
+-                            DownloadPhase::Connecting,
+-                            None,
+-                        );
+-                    }
+-                }
+-                DownloadAttemptPhase::Retrying => {
+-                    last_progress_percent = 0;
+-                    set_download_status(|status| {
+-                        status.phase = "retrying".to_string();
+-                        status.progress = 0;
+-                        status.total = event.total;
+-                    });
+-                    if let Some(win) = window.as_ref() {
+-                        emit_download_progress(
+-                            win,
+-                            0,
+-                            event.total,
+-                            0,
+-                            DownloadPhase::Retrying,
+-                            None,
+-                        );
+-                    }
+-                }
+-                DownloadAttemptPhase::Downloading => {
+-                    let progress = if event.total == 0 {
+-                        0
+-                    } else {
+-                        (event.downloaded.saturating_mul(100) / event.total).min(99) as u32
+-                    };
+-                    set_download_status(|status| {
+-                        status.phase = "downloading".to_string();
+-                        status.progress = progress;
+-                        status.downloaded = event.downloaded;
+-                        status.total = event.total;
+-                        status.source = Some(event.source.to_string());
+-                    });
+-                    if progress != last_tooltip_percent
+-                        && (progress >= last_tooltip_percent + 1
+-                            || last_tooltip_at.elapsed() >= Duration::from_secs(1))
+-                    {
+-                        last_tooltip_percent = progress;
+-                        last_tooltip_at = std::time::Instant::now();
+-                        crate::tray::set_transient_tooltip(
+-                            &app_handle,
+-                            Some(crate::tray::download_progress_tooltip(progress)),
+-                        );
+-                    }
+-                    if event.total == 0 || progress > last_progress_percent || event.downloaded == 0
+-                    {
+-                        last_progress_percent = progress;
+-                        if let Some(win) = window.as_ref() {
+-                            emit_download_progress(
+-                                win,
+-                                progress,
+-                                event.total,
+-                                event.downloaded,
+-                                DownloadPhase::Downloading,
+-                                Some(event.source),
+-                            );
+-                        }
+-                    }
+-                }
+-            }
+-        },
+-    )
+-    .await
+-    .map_err(|error| {
+-        set_download_status(|status| {
+-            status.active = false;
+-            status.phase = "error".to_string();
+-            status.error = Some(error.to_string());
+-        });
+-        crate::tray::set_transient_tooltip(
+-            &app_handle,
+-            Some(crate::tray::download_failed_tooltip().to_string()),
+-        );
+-        clear_tooltip_later(app_handle.clone(), Duration::from_secs(20));
+-        let code = if error.is_setup() {
+-            DownloadErrorCode::SetupFailed
+-        } else {
+-            DownloadErrorCode::SourcesExhausted
+-        };
+-        // a source that sent another file than this release's installer goes behind the others on the next try
+-        for failure in error.failures().iter().filter(|failure| failure.identity) {
+-            sources::mark_bad(&expected_sha256, failure.source);
+-        }
+-        DownloadCommandError::new(code, error.to_string())
+-            .with_skipped(skipped.clone())
+-            .with_failures(error.failures())
+-    })?;
+-
+-    if let Err(error) = validate_download_file_identity(
+-        &partial_path,
+-        expected_size,
+-        Some(&expected_sha256),
+-        asset_type.as_deref(),
+-    ) {
+-        let _ = tokio::fs::remove_file(&partial_path).await;
+-        sources::mark_bad(&expected_sha256, outcome.source);
+-        set_download_status(|status| {
+-            status.active = false;
+-            status.phase = "error".to_string();
+-            status.error = Some(error.clone());
+-        });
+-        crate::tray::set_transient_tooltip(
+-            &app_handle,
+-            Some(crate::tray::download_failed_tooltip().to_string()),
+-        );
+-        clear_tooltip_later(app_handle.clone(), Duration::from_secs(20));
+-        return Err(
+-            DownloadCommandError::new(DownloadErrorCode::SourcesExhausted, error)
+-                .with_skipped(skipped)
+-                .with_failures(&[github_download::SourceFailure {
+-                    source: outcome.source,
+-                    identity: true,
+-                    detail: String::new(),
+-                }]),
+-        );
+-    }
+-
+-    if let Some(ref win) = window {
+-        emit_download_progress(
+-            win,
+-            99,
+-            outcome.total,
+-            outcome.downloaded,
+-            DownloadPhase::Verifying,
+-            Some(outcome.source),
+-        );
+-    }
+-    if let Err(error) = finalize_download_file(&partial_path, &file_path).await {
+-        let _ = tokio::fs::remove_file(&partial_path).await;
+-        set_download_status(|status| {
+-            status.active = false;
+-            status.phase = "error".to_string();
+-            status.error = Some(error.detail.clone());
+-        });
+-        crate::tray::set_transient_tooltip(
+-            &app_handle,
+-            Some(crate::tray::download_failed_tooltip().to_string()),
+-        );
+-        clear_tooltip_later(app_handle.clone(), Duration::from_secs(20));
+-        return Err(error);
+-    }
+-
+-    // 记录缓存标记：即使本次安装被取消，重启或下次检查时也可直接复用
+-    write_update_cache_marker(
+-        &filename,
+-        fs::metadata(&file_path)
+-            .map(|m| m.len())
+-            .unwrap_or(outcome.downloaded),
+-    );
+-
+-    sources::forget(&expected_sha256);
+-    preferences::record_used_update_source(&app_handle, outcome.source);
+-    // Mirror酱 was tried and the file still came from elsewhere: its download failed.
+-    if mirror_chosen && mirror_miss.is_none() && outcome.source != "Mirror酱" {
+-        mirror_miss = Some(mirrorchyan::Miss::Network);
+-        info!("Mirror酱 的下载没有成功，已改用 {}", outcome.source);
+-        set_download_status(|status| status.fallback_reason = Some(mirrorchyan::Miss::Network.word().to_string()));
+-    }
+-    preferences::record_update_source_miss(&app_handle, mirror_miss.map(mirrorchyan::Miss::word));
+-    info!(
+-        "✅ 下载完成: {} bytes，来源: {}",
+-        outcome.downloaded, outcome.source
+-    );
+-    set_download_status(|status| {
+-        status.active = false;
+-        status.phase = "complete".to_string();
+-        status.progress = 100;
+-        status.downloaded = outcome.downloaded;
+-        status.total = outcome.total;
+-        status.source = Some(outcome.source.to_string());
+-        status.path = Some(file_path.to_string_lossy().to_string());
+-        status.error = None;
+-    });
+-    crate::tray::set_transient_tooltip(
+-        &app_handle,
+-        Some(crate::tray::download_done_tooltip().to_string()),
+-    );
+-    clear_tooltip_later(app_handle.clone(), Duration::from_secs(10));
+-    if let Some(win) = window {
+-        emit_download_progress(
+-            &win,
+-            100,
+-            outcome.total,
+-            outcome.downloaded,
+-            DownloadPhase::Complete,
+-            Some(outcome.source),
+-        );
+-    }
+-    Ok(serde_json::json!({
+-        "success": true,
+-        "file_path": file_path.to_string_lossy().to_string(),
+-        "source": outcome.source,
+-        "fallback_reason": mirror_miss.map(mirrorchyan::Miss::word),
+-        "skipped": skipped,
+-    }))
++    Err(DownloadCommandError::new(DownloadErrorCode::NoVerifiedSource, "EternalSunshine portable: GitHub Releases".to_string()))
+ }
+ 
+ /// 查询更新安装包是否已在 temp 目录中完整下载（未命中返回 `None`）。
+@@ -2781,26 +2353,7 @@ pub async fn check_cached_update(
+     expected_sha256: Option<String>,
+     asset_type: Option<String>,
+ ) -> Option<String> {
+-    tokio::task::spawn_blocking(move || {
+-        if asset_type.as_deref() != Some("windows-x64-installer") {
+-            return None;
+-        }
+-        if !is_supported_installer_filename(&filename) {
+-            return None;
+-        }
+-        find_cached_installer_verified(
+-            &filename,
+-            expected_size,
+-            expected_sha256.as_deref(),
+-            asset_type.as_deref(),
+-        )
+-        .map(|path| path.to_string_lossy().to_string())
+-    })
+-    .await
+-    .unwrap_or_else(|error| {
+-        warn!("Cached installer verification failed: {error}");
+-        None
+-    })
++    None
+ }
+ 
+ #[cfg(test)]
+@@ -3454,51 +3007,9 @@ fn launch_updater_helper(
+ /// channel and run it over the installed copy, whatever version is installed. The same path as an
+ /// update (download, helper copy, installer), so the Control Panel leaves while it runs and comes
+ /// back afterwards.
+-pub(crate) async fn repair_installation(app: AppHandle) -> Result<(), String> {
+-    let channel = if get_include_prerelease(&app) {
+-        UpdateChannel::StableAndPrerelease
+-    } else {
+-        UpdateChannel::StableOnly
+-    };
+-    let catalog = resolve_catalog(channel).await?;
+-    let candidate = select_compatible_candidate(&catalog, channel)
+-        .ok_or_else(|| format!("未找到包含 {} 更新资产的发布版本", preferred_asset_type()))?;
+-    let info = create_update_info(&candidate);
+-    let (Some(url), Some(name), Some(sha256), Some(kind)) = (
+-        info.download_url.clone(),
+-        info.download_name.clone(),
+-        info.download_sha256.clone(),
+-        info.download_type.clone(),
+-    ) else {
+-        return Err("the release has no installer to repair with".to_string());
+-    };
+-    let downloaded = download_update(
+-        url,
+-        info.download_fallback_url.clone(),
+-        name,
+-        info.download_size,
+-        Some(sha256.clone()),
+-        Some(kind),
+-        Some(info.version.clone()),
+-        None,
+-        app.clone(),
+-    )
+-    .await
+-    .map_err(|error| error.detail)?;
+-    let file_path = downloaded
+-        .get("file_path")
+-        .and_then(|value| value.as_str())
+-        .ok_or_else(|| "the download did not report a file".to_string())?
+-        .to_string();
+-    install_update(
+-        file_path,
+-        Some(info.version),
+-        info.download_size,
+-        Some(sha256),
+-        None,
+-        app,
+-    )
+-    .await
++pub(crate) async fn repair_installation(_app: AppHandle) -> Result<(), String> {
++    crate::utils::open_url_in_browser(PATCH_RELEASES);
++    Err("EternalSunshine portable: extrae el ZIP de GitHub Releases en una carpeta nueva.".into())
+ }
+ 
+ #[tauri::command]
+@@ -3516,96 +3027,7 @@ pub async fn install_update(
+     dark_theme: Option<bool>,
+     app_handle: AppHandle,
+ ) -> Result<(), String> {
+-    #[cfg(target_os = "windows")]
+-    {
+-        info!("🔧 开始安装更新: {}", file_path);
+-
+-        // 先启动更新助手；如果用户取消 UAC，串流仍然保持运行。
+-        emit_install_progress(&app_handle, "preparing", None, false);
+-        let expected_sha256 = match expected_sha256.as_deref().and_then(normalize_sha256) {
+-            Some(value) => value,
+-            None => {
+-                let error = "安装前缺少有效的更新 SHA-256".to_string();
+-                emit_install_progress(&app_handle, "failed", Some(&error), true);
+-                return Err(error);
+-            }
+-        };
+-        let path = match validate_installer_path(
+-            Path::new(&file_path),
+-            expected_size,
+-            Some(&expected_sha256),
+-        ) {
+-            Ok(path) => path,
+-            Err(error) => {
+-                if is_identity_error(&error) {
+-                    // not the installer of this update: it must not be offered again, whatever the person presses next
+-                    warn!("⚠️ 已下载的安装包不是本次更新的安装包，已删除: {error}");
+-                    discard_mismatched_installer(&file_path);
+-                    let error = format!("{INSTALLER_MISMATCH_ERROR}: {error}");
+-                    emit_install_progress(&app_handle, "failed", Some(&error), true);
+-                    return Err(error);
+-                }
+-                emit_install_progress(&app_handle, "failed", Some(&error), true);
+-                return Err(error);
+-            }
+-        };
+-        let extension = path
+-            .extension()
+-            .and_then(|s| s.to_str())
+-            .unwrap_or("")
+-            .to_lowercase();
+-
+-        emit_install_progress(&app_handle, "building-command", None, false);
+-        let (helper_exe, state_path, state, work_dir) = match prepare_updater_helper(
+-            &path.to_string_lossy(),
+-            &extension,
+-            expected_size,
+-            &expected_sha256,
+-            target_version,
+-            dark_theme,
+-        ) {
+-            Ok(paths) => paths,
+-            Err(e) => {
+-                emit_install_progress(&app_handle, "failed", Some(&e), true);
+-                return Err(e);
+-            }
+-        };
+-
+-        emit_install_progress(&app_handle, "launching-installer", None, false);
+-        if let Err(e) = launch_updater_helper(&helper_exe, &state_path, &state) {
+-            emit_install_progress(&app_handle, "failed", Some(&e), true);
+-            return Err(e);
+-        }
+-        // The helper and restarted GUI now own cleanup. A failed launch above
+-        // drops the guard and removes the unpublished state automatically.
+-        let _ = work_dir.keep();
+-        emit_install_progress(&app_handle, "installer-started", None, false);
+-
+-        // The panel leaves from here on (the delayed exit below, or the installer closing this process by
+-        // name): WebView2 process endings from now on are part of the handoff, not failures to report.
+-        crate::exit_state::begin("update handoff");
+-
+-        info!("✅ 安装程序已静默启动，正在安装...");
+-
+-        // 延迟后退出当前GUI进程
+-        let app_clone = app_handle.clone();
+-        tokio::spawn(async move {
+-            tokio::time::sleep(Duration::from_secs(2)).await;
+-            emit_install_progress(&app_clone, "app-exiting", None, false);
+-            tokio::time::sleep(Duration::from_secs(1)).await;
+-            // Deliberate handoff: the installer starts the next GUI. Exit code 0
+-            // would make the host treat this as a killed agent and launch another
+-            // copy while the installer is replacing files.
+-            app_clone.exit(crate::gui_agent_exit::GUI_AGENT_DELIBERATE_QUIT_EXIT_CODE);
+-        });
+-
+-        Ok(())
+-    }
+-
+-    #[cfg(not(target_os = "windows"))]
+-    {
+-        Err("此功能仅支持Windows".to_string())
+-    }
++    Err("EternalSunshine portable: GitHub Releases".into())
+ }
+ 
+ fn update_cache_marker_path() -> PathBuf {
+@@ -3780,7 +3202,7 @@ pub fn init_update_preferences(app: &tauri::AppHandle) -> Result<(), Box<dyn std
  
  /// 启动清理和自动更新检查；偏好状态由 `init_update_preferences` 独立初始化。
  pub fn start_update_checker<R: Runtime + 'static>(
@@ -378,7 +1216,7 @@ index a321545..01cb56f 100644
  ) -> Result<(), Box<dyn std::error::Error>> {
      if UPDATE_CHECKER_STARTED.set(()).is_err() {
          debug!("更新检查器已启动，跳过重复初始化");
-@@ -3790,13 +3790,7 @@ pub fn start_update_checker<R: Runtime + 'static>(
+@@ -3790,13 +3212,7 @@ pub fn start_update_checker<R: Runtime + 'static>(
      // 在启动时清理旧的安装包（在检查更新之前）
      cleanup_old_installers();
  
@@ -393,20 +1231,319 @@ index a321545..01cb56f 100644
      Ok(())
  }
  
+diff --git a/src-tauri/src/update/metadata.rs b/src-tauri/src/update/metadata.rs
+index c9b9fae..8bf6988 100644
+--- a/src-tauri/src/update/metadata.rs
++++ b/src-tauri/src/update/metadata.rs
+@@ -664,7 +664,7 @@ pub(crate) async fn current_locale_is_chinese() -> bool {
+         .unwrap_or(false)
+ }
+ 
+-async fn fetch_github_json<T: for<'de> Deserialize<'de>>(url: &str) -> Result<T, String> {
++pub(super) async fn fetch_github_json<T: for<'de> Deserialize<'de>>(url: &str) -> Result<T, String> {
+     let client = create_metadata_client()?;
+     let deadline = Instant::now() + METADATA_OVERALL_TIMEOUT;
+     let body = request_bytes(
+diff --git a/src-tauri/src/update/preferences.rs b/src-tauri/src/update/preferences.rs
+index 6640e1b..cceb082 100644
+--- a/src-tauri/src/update/preferences.rs
++++ b/src-tauri/src/update/preferences.rs
+@@ -145,11 +145,8 @@ pub(crate) fn save_last_check_time<R: Runtime>(app: &AppHandle<R>) {
+     }
+ }
+ 
+-pub(crate) fn include_prerelease<R: Runtime>(app: &AppHandle<R>) -> bool {
+-    ensure(app);
+-    app.try_state::<Arc<Mutex<UpdatePreferences>>>()
+-        .map(|preferences| preferences.lock().unwrap().include_prerelease)
+-        .unwrap_or(false)
++pub(crate) fn include_prerelease<R: Runtime>(_app: &AppHandle<R>) -> bool {
++    false
+ }
+ 
+ pub(crate) fn set_include_prerelease<R: Runtime>(app: &AppHandle<R>, include: bool) {
+@@ -157,7 +154,7 @@ pub(crate) fn set_include_prerelease<R: Runtime>(app: &AppHandle<R>, include: bo
+     if let Some(preferences) = app.try_state::<Arc<Mutex<UpdatePreferences>>>() {
+         let snapshot = {
+             let mut preferences = preferences.lock().unwrap();
+-            preferences.include_prerelease = include;
++            preferences.include_prerelease = false;
+             preferences.clone()
+         };
+         info!("📝 更新偏好设置: 包含预发布版本 = {include}");
+diff --git a/src/renderer/components/ControlPanelPage.test.js b/src/renderer/components/ControlPanelPage.test.js
+index 39cbf79..0f73763 100644
+--- a/src/renderer/components/ControlPanelPage.test.js
++++ b/src/renderer/components/ControlPanelPage.test.js
+@@ -5,25 +5,16 @@ import { readFileSync } from 'node:fs'
+ const page = readFileSync(new URL('./ControlPanelPage.vue', import.meta.url), 'utf8')
+ const m3e = (f) => readFileSync(new URL(`../../../node_modules/foundation-ui/src/${f}`, import.meta.url), 'utf8')
+ 
+-// 软件更新: choosing Mirror酱 opens the CDK field inside the same MGroup as the other rows. The field must be a row of the group (key icon inside, no loose outlined box)
+-const updateGroup = page.slice(page.indexOf(":title=\"t.sidebar.softwareUpdate\""), page.indexOf('<PanelOptions'))
+-const mirrorBlock = updateGroup.slice(updateGroup.indexOf("updateSource.source.value === 'mirror'"))
+-
+-test('the Mirror酱 CDK field sits in the one group of 软件更新 and carries its key icon', () => {
+-  assert.equal((updateGroup.match(/<MGroup>/g) || []).length, 1, 'one group, not pieces')
+-  assert.match(mirrorBlock, /<MFieldItem v-model="cdkDraft" icon="key" type="password"/)
+-})
+-
+-test('the group package makes a field among rows a row of the group (card, corners, 2 px seam)', () => {
+-  const css = m3e('css/notify.css')
+-  assert.match(css, /\.m-group:has\(> \.m-item\):has\(> \.m-fieldrow\) \{ gap: 2px; \}/)
+-  assert.match(css, /\.m-group:has\(> \.m-item\) > \.m-fieldrow \{ background: var\(--m-card\)/)
+-  assert.match(m3e('vue/MFieldItem.vue'), /slot="leading-icon"/)
++test('only the stable EternalSunshine channel is shown', () => {
++  assert.match(page, /t.sidebar.stableChannel/)
++  assert.doesNotMatch(page, /betaChannel|<MSourceList|cdkDraft/)
++  assert.match(page, /Wildlx3\/sunshinev-modificado\/releases/)
+ })
+ 
+-test('the CDK status row lets its three buttons drop below the text on a narrow panel', () => {
+-  assert.match(mirrorBlock, /<MItem icon="verified_user" wrap /)
+-  assert.match(m3e('vue/MItem.vue'), /wrap: \{ type: Boolean/)
++test('setup shows stable without alternative sources', () => {
++  const guide = m3e('vue/MGuideChannel.vue')
++  assert.match(guide, /value: 'stable'/)
++  assert.doesNotMatch(guide, /value: 'prerelease'|<MGuideUpdate /)
+ })
+ 
+ test('the Panel has no 退出登录 row: the WebUI keeps its own log out in a browser', () => {
+diff --git a/src/renderer/components/ControlPanelPage.vue b/src/renderer/components/ControlPanelPage.vue
+index 15e39e2..91fed74 100644
+--- a/src/renderer/components/ControlPanelPage.vue
++++ b/src/renderer/components/ControlPanelPage.vue
+@@ -8,27 +8,12 @@
+       </MSection>
+       <MSection :title="t.sidebar.softwareUpdate">
+         <MGroup>
+-          <MItem icon="info" :title="t.sidebar.currentVersion" :text="currentVersion">
++          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalSunshine 1.0.0">
+             <template #trail><MButton variant="tonal" icon="refresh" :loading="checkingUpdate" @click="checkUpdate">{{ t.sidebar.checkUpdate }}</MButton></template>
+           </MItem>
+           <MItem icon="schedule" :title="t.sidebar.lastCheck" :text="lastCheck.text() || t.sidebar.notChecked" />
+-          <MItem icon="system_update_alt" :title="t.sidebar.updateChannel" stack>
+-            <template #control><MSeg block :label="t.sidebar.updateChannel" :model-value="includePrerelease" :options="channelOptions" @update:model-value="emit('channel-change', $event)" /></template>
+-          </MItem>
+-          <!-- the four sources as radio rows (the same rows as the first run): Mirror酱 carries 国内高速 and 付费 and says what it is -->
+-          <MItem plain icon="cloud_download" :title="src.source" />
+-          <MSourceList :texts="src" :source="updateSource.source.value" @pick="updateSource.setSource" />
+-          <template v-if="updateSource.source.value === 'mirror'">
+-            <MFieldItem v-model="cdkDraft" icon="key" type="password" :label="src.cdk" :supporting="updateSource.available.value ? src.cdkHint : src.unavailable" :disabled="!updateSource.available.value || updateSource.busy.value" autocomplete="off" />
+-            <MItem action icon="link" :title="src.getCdk" @click="actions.openUrl(MIRRORCHYAN_CDK_URL)"><template #trail><MIcon name="open_in_new" /></template></MItem>
+-            <MItem icon="verified_user" wrap :title="cdkResult.label" :text="cdkResult.lines.join(' ')">
+-              <template #trail>
+-                <MButton size="sm" icon="save" :disabled="!cdkDraft.trim() || !updateSource.available.value || updateSource.busy.value" @click="saveCdk">{{ src.save }}</MButton>
+-                <MButton variant="text" size="sm" icon="fact_check" :disabled="!updateSource.hasCdk.value || updateSource.busy.value" @click="updateSource.checkCdk()">{{ src.check }}</MButton>
+-                <MButton variant="text" size="sm" icon="delete" :disabled="!updateSource.hasCdk.value || updateSource.busy.value" @click="updateSource.clearCdk()">{{ src.clear }}</MButton>
+-              </template>
+-            </MItem>
+-          </template>
++          <MItem icon="verified" :title="t.sidebar.updateChannel" :text="t.sidebar.stableChannel" />
++          <MItem action icon="open_in_new" title="GitHub Releases · EternalSunshine" text="Wildlx3/sunshinev-modificado" @click="actions.openUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
+         </MGroup>
+       </MSection>
+       <PanelOptions :locale="locale" />
+@@ -67,11 +52,9 @@
+           <MItem action icon="keyboard" :title="t.toolbar.shortcutGuide" @click="shortcutsOpen = true" />
+           <MItem action icon="bug_report" :title="t.m3e.system.troubleshooting" @click="emit('webui-navigate', '/troubleshooting')" />
+           <MItem action icon="public" :title="t.sidebar.officialWebsite" @click="actions.openUrl('https://www.alkaidlab.com/')"><template #trail><MIcon name="open_in_new" /></template></MItem>
+-          <MItem action icon="favorite" :title="t.m3e.home.sponsor" @click="sponsorOpen = true" />
+         </MGroup>
+       </MSection>
+       <ShortcutsSheet v-model="shortcutsOpen" />
+-      <MSupportSheet v-model="sponsorOpen" :title="t.m3e.home.sponsorTitle" :sections="[{ title: t.m3e.home.sponsorTitle, items: SPONSORS.map((s) => ({ id: s.id, icon: 'favorite', title: s.label, url: s.url })) }]" :close-label="t.m3e.home.done" @open="(it) => actions.openUrl(it.url)" />
+     </template>
+   </MPage>
+ </template>
+@@ -89,8 +72,6 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
+ import PanelOptions from './m3e/PanelOptions.vue'
+ import { ROUTES } from '../composables/useRouter.js'
+ import { useUpdateCheckTime } from '../composables/useUpdateCheckTime.js'
+-import { useUpdateSource } from '../composables/useUpdateSource.js'
+-import { MIRRORCHYAN_CDK_URL, UPDATE_SOURCES, cdkView, updateSourceTexts } from 'foundation-ui/update'
+ const props = defineProps({
+   page: { type: String, required: true },
+   tools: { type: Array, default: () => [] },
+@@ -132,20 +113,11 @@ const localeOptions = computed(() => {
+   const systemName = LOCALE_NAMES[props.systemLocale] || props.systemLocale
+   return [{ value: 'system', label: guide.value.intro.followSystem + ' · ' + systemName }, ...DESKTOP_LOCALES.map((code) => ({ value: code, label: LOCALE_NAMES[code] }))]
+ })
+-const channelOptions = computed(() => [{ value: false, label: t.value.sidebar.stableChannel }, { value: true, label: t.value.sidebar.betaChannel }])
+-const lastCheck = useUpdateCheckTime()
+-// the update source and the Mirror酱 CDK (the CDK stays in the native side; this window only sets it and asks about it)
+-const updateSource = useUpdateSource()
+-const src = computed(() => updateSourceTexts(props.locale))
+-const cdkDraft = ref('')
+-// the state of the CDK and its sentences are the same words as in the first run (foundation-ui/update cdkView)
+-const cdkResult = computed(() => cdkView(updateSource.status.value, src.value, { lastValid: updateSource.lastValid.value }))
+-const saveCdk = async () => { if (await updateSource.saveCdk(cdkDraft.value)) cdkDraft.value = '' }
+-onMounted(() => { void updateSource.refresh() })
+ const sponsorOpen = ref(false)
+ // 快捷键手册 (帮助与关于, and the toolbar menu's item of the same name)
+ const shortcutsOpen = ref(false)
+ usePanelPart('shortcuts', () => (props.page === ROUTES.HELP ? (shortcutsOpen.value = true) : false))
++const lastCheck = useUpdateCheckTime()
+ const checkingUpdate = ref(false)
+ const checkUpdate = async () => {
+   if (checkingUpdate.value) return
+diff --git a/src/renderer/components/PanelHome.vue b/src/renderer/components/PanelHome.vue
+index 1169d2a..4decc82 100644
+--- a/src/renderer/components/PanelHome.vue
++++ b/src/renderer/components/PanelHome.vue
+@@ -33,9 +33,6 @@ const sessionClock = useSessionClock({ live: () => !!session.value, report: () =
+ const pad = useGamepadType({ loadOverrides: false })
+ 
+ const dashTexts = computed(() => ({ ...homeTexts(locale.value), done: h.value.done, hide: h.value.remove }))
+-const announcements = useAnnouncements({ locale, version: computed(() => state.version) })
+-const announceOpen = ref(false)
+-const announceTexts = computed(() => { const x = homeTexts(locale.value); return { open: x.annOpen, dismiss: x.annDismiss, all: x.annAll, read: x.annRead, none: x.annNone } })
+ const T = computed(() => homeTexts(locale.value))
+ const SEEN_KEY = 'foundation-ui.guide.panel-home.sessionSeen'
+ const sessionSeen = ref(localStorage.getItem(SEEN_KEY) === '1')
+@@ -163,7 +160,6 @@ const catalogueInput = computed(() => {
+     pairQr: pairQr.view,
+     // the panel runs on the host: the big screen opens on this machine
+     canOpenDesktop: true,
+-    announcements: announcements.list.value.map((a) => ({ id: a.id, title: a.title || a.text || '', category: a.category, banner: a.banner || firstImage(a.body), date: dateOfPost(a.published), read: a.read || a.snoozed, hasText: !!a.body, url: a.url || '' })),
+   }
+ })
+ const catalogue = computed(() => buildCatalogue(catalogueInput.value, T.value).data)
+@@ -209,20 +205,18 @@ watch([rawSession, startReady], () => {
+   startTimer = setTimeout(() => { session.value = rawSession.value }, SETTLE_CAP_MS)
+ }, { immediate: true })
+ onBeforeUnmount(() => clearTimeout(startTimer))
+-const dashCtx = computed(() => ({ pending: pending.value, live: !!session.value, isNew: isNew.value, ...journey.ctx.value, star: star.visible.value, starNames: (state.clients || []).map((c) => c.name), clientList: (state.clients || []).map((c) => ({ name: c.name, uuid: c.uuid, family: c.family, official: c.official, os: c.os, version: c.version, last_seen: c.last_seen })), sessionClient: session.value ? { uuid: session.value.client_cert_uuid || session.value.uuid || session.value.client_uuid || '', name: session.value.client_name || '', family: session.value.client_family || '', os: session.value.client_os || '', official: session.value.client_official } : null, signals: smartSignals.value }))
++const dashCtx = computed(() => ({ pending: pending.value, live: !!session.value, isNew: isNew.value, ...journey.ctx.value, star: false, starNames: (state.clients || []).map((c) => c.name), clientList: (state.clients || []).map((c) => ({ name: c.name, uuid: c.uuid, family: c.family, official: c.official, os: c.os, version: c.version, last_seen: c.last_seen })), sessionClient: session.value ? { uuid: session.value.client_cert_uuid || session.value.uuid || session.value.client_uuid || '', name: session.value.client_name || '', family: session.value.client_family || '', os: session.value.client_os || '', official: session.value.client_official } : null, signals: smartSignals.value }))
+ 
+ // the date of a post in the 资讯 tile, YYYY-MM-DD
+ const dateOfPost = (at) => { if (!at) return ''; const d = new Date(at); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` }
+ function onAction(a) {
+   switch (a.type) {
+-    case 'news-open': emit('open', `announcement:${a.value?.id}`); break
+     case 'hero': onHero(); break
+     case 'group': onStripGroup(a.value); break
+     case 'switch': onStripSwitch(a.value); break
+     case 'table-action': emit('open', 'pair'); break
+     case 'pair-pin': pairPin(a.value?.pin, a.value?.name); break
+     case 'pair-qr': emit('open', 'pair:qr'); break
+-    case 'star-dismiss': star.dismiss(); break
+     case 'address-save': saveSetting({ key: 'external_endpoints', value: a.value?.value ?? '' }).then(() => saveSetting({ key: 'external_ip', value: '' })).then(() => hostReach.refresh(true)).catch(() => {}); break
+     case 'reach-check': hostReach.refresh(true); break
+     case 'pin-open': emit('open', `setting:${a.value?.key}`); break
+@@ -244,7 +238,6 @@ function onAction(a) {
+     case 'runtime-bitrate': runtimeBitrate(a.value); break
+     case 'runtime-host-audio': setHostAudio(a.value); break
+     case 'ds5-tune': ds5Tune(a.value); break
+-    case 'sponsor': { const target = SPONSORS.find((x) => x.id === a.value); if (a.value === 'star') openExternalUrl('https://github.com/AlkaidLab/foundation-sunshine'); else if (target) openExternalUrl(sponsorUrl(target, locale.value)); else sponsorOpen.value = true; break }
+     default: break
+   }
+ }
+@@ -266,7 +259,6 @@ onBeforeUnmount(() => pairQr.stop())
+ const releases = useReleaseAssets()
+ const journey = useJourneyHome({ storageKey: 'panel-home', assetsOf: releases.assetsOf, versionOf: releases.versionOf, count: () => (state.clients ? state.clients.length : null), latest: () => (state.clients?.length ? state.clients[state.clients.length - 1].name : ''), locale: () => locale.value, qr: (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules, pairQr: pairQr.view })
+ // the star card: due after the first pairing or the first stream; while a stream runs the star of the client in use, otherwise the host and the sponsor entry; 以后再说 hides it until the next stream
+-const star = useStarCard({ storageKey: 'panel-home', triggered: () => journey.done.value || sessionSeen.value, paired: () => state.clients?.length || 0, streaming: () => !!session.value })
+ // the panel's snackbars: the one notification host of this window (MNotifyHost in PanelPending); the overview says its results with it, like the Web UI says them with its own snackbar
+ const notify = useNotify()
+ const say = (text) => notify.snack(String(text))
+@@ -331,10 +323,7 @@ const supportSections = computed(() => [
+       </template>
+     </MBanner>
+     <MDriverGuardNotice :guard="driverGuard" :locale="String(locale)" :open="openExternalUrl" @dismiss="dismissDriver" @retry="retryProbe" />
+-    <MAnnouncementStrip v-if="announcements.top.value" :item="announcements.top.value" :total="announcements.unread.value" :texts="announceTexts" @dismiss="announcements.dismiss" @open-url="openExternalUrl" @open-list="announceOpen = true" />
+     <MHomeDash v-model:edit="edit" :cards="cards" :details="allDetails" :ctx="dashCtx" storage-key="panel-home" :texts="dashTexts" :config="state.config" :locale="locale" @action="onAction" />
+-    <MAnnouncementSheet v-model="announceOpen" :items="announcements.list.value" :title="homeTexts(locale).annTitle" :texts="announceTexts" :close-label="h.done" @dismiss="announcements.dismiss" @open-url="openExternalUrl" />
+-    <MSupportSheet v-model="sponsorOpen" :title="h.sponsor" :sections="supportSections" :close-label="h.done" @open="(it) => openExternalUrl(it.url)" />
+     <MDialog v-model="confirmRestart" :title="h.restartTitle" icon="restart_alt" tone="info">
+       <p>{{ h.restartText }}</p>
+       <template #actions><MButton variant="text" @click="confirmRestart = false">{{ h.cancel }}</MButton><MButton @click="doRestart">{{ h.restart }}</MButton></template>
 diff --git a/src/renderer/components/SidebarMenu.vue b/src/renderer/components/SidebarMenu.vue
-index 7b737b9..24cba79 100644
+index 7b737b9..f32955a 100644
 --- a/src/renderer/components/SidebarMenu.vue
 +++ b/src/renderer/components/SidebarMenu.vue
-@@ -65,7 +65,7 @@
-         <MAnnouncementPage v-else-if="entry.id === ROUTES.ANNOUNCEMENTS" :items="announcements.list.value" :locale="locale" :acked-at="ackedAt" :open-id="entry.params?.id || ''" :on-refresh="() => announcements.refresh(true)" @dismiss="announcements.dismiss" @read="announcements.read" @open-url="actions_openExternal" @back="back" />
+@@ -5,7 +5,7 @@
+       <template v-if="backButton" #back><MCaptionBack :page="backPage" :locale="locale" @back="jumps.back()" /></template>
+       <template #version><MCaptionVersion :version="currentVersion" :build="buildInfo" :os="osName()" :locale="locale" :update="notice.version" @copied="onVersionCopied" @open-update="openUpdates" /></template>
+       <template #brand><MBrand class="panel-caption__brand" :name="PRODUCT_NAME" :size="20" data-tauri-drag-region /></template>
+-      <template #announcements><UpdateDownloadChip @open="showUpdateDialog = true" /><MStatusBell :locale="locale" /><MFeedbackButton :locale="locale" /><MAnnouncementButton :unread="announcements.unread.value" :locale="locale" @open="router.navigate(ROUTES.ANNOUNCEMENTS)" /></template>
++      <template #announcements><UpdateDownloadChip @open="showUpdateDialog = true" /><MStatusBell :locale="locale" /></template>
+       <template #search><div class="panel-caption__search" data-tauri-drag-region><MUnifiedSearch :search="uni" :texts="searchT" :compact="compactSearch || caption.tight.value" :height="38" /></div></template>
+       <template #connect><button type="button" class="m-caption-connect" :aria-label="connectT.title" :data-tip="connectT.title" :disabled="hostUnusable" @click="connect.show('pair')"><MIcon name="person_add" /><span>{{ connectT.title }}</span></button></template>
+       <template #controls><div class="panel-caption__controls">
+@@ -17,7 +17,7 @@
+     <div class="panel-body">
+     <MScene :nav="nav" :caption-height="48" :jumps="jumps" :chip="backChip" :rail-items="rail" :bar-items="bar" :bar-current="barCur" :texts="sceneTexts" :brand-name="PRODUCT_NAME" :overlay="isWebPage || offlineShown" :status="offlineShown" storage-key="foundation-ui.panel.list" @rail="onRail">
+       <template #back-chip><MBackChip :page="backPage" :locale="locale" @back="jumps.back()" /></template>
+-      <template #rail-foot><MIconButton icon="palette" :label="appearanceLabel" :current="nav.rail.value === 'appearance'" @click="router.navigate(ROUTES.CFG_APPEARANCE)" /><MIconButton icon="info" :label="aboutTexts(locale).title" :current="router.currentRoute.value === ROUTES.ABOUT" :badge="notice.dot ? 'dot' : ''" @click="router.navigate(ROUTES.ABOUT, undefined, { root: true })" /><MSponsorButton :label="t.m3e.home.sponsor" :title="t.m3e.home.sponsorTitle" :sections="sponsorSections" :close-label="t.m3e.home.done" @open="(it) => actions_openExternal(it.url)" /></template>
++      <template #rail-foot><MIconButton icon="palette" :label="appearanceLabel" :current="nav.rail.value === 'appearance'" @click="router.navigate(ROUTES.CFG_APPEARANCE)" /><MIconButton icon="info" :label="aboutTexts(locale).title" :current="router.currentRoute.value === ROUTES.ABOUT" :badge="notice.dot ? 'dot' : ''" @click="router.navigate(ROUTES.ABOUT, undefined, { root: true })" /></template>
+       <template #list="{ entry, scene }">
+         <MNavList
+           :groups="listGroups(entry.rail)"
+@@ -62,10 +62,9 @@
+         />
+         <ResetSettingsPage v-else-if="entry.id === ROUTES.RESET" @back="back" />
+         <DoctorPage v-else-if="entry.id === ROUTES.DOCTOR" :autostart="entry.params?.autostart || false" @go="goDoctorTarget" @restart="hostConn.restart('service')" @ai="askMita" />
+-        <MAnnouncementPage v-else-if="entry.id === ROUTES.ANNOUNCEMENTS" :items="announcements.list.value" :locale="locale" :acked-at="ackedAt" :open-id="entry.params?.id || ''" :on-refresh="() => announcements.refresh(true)" @dismiss="announcements.dismiss" @read="announcements.read" @open-url="actions_openExternal" @back="back" />
          <DevHub v-else-if="entry.id === ROUTES.DEV_HUB" :locale="locale" :pages="devHubPages" @open="(p) => openRoute(p.route)" />
          <DeveloperPages v-else-if="DEV_PAGES.includes(entry.id)" :key="entry.id" :page="entry.id" :locale="locale" :version="currentVersion" :consent="telemetry.consent.value" :consent-ready="telemetry.loaded.value" :error-context="errorContext" :simulate-host="simulateHost" @disabled="leaveDeveloper" @notify="(text) => useNotify().snack(text)" />
 -        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :preview-loader="() => panelTelemetry.preview()" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" :on-refresh="() => announcements.refresh(true)" :consent="telemetry.consent.value" @consent="telemetry.answer" :errors="telemetry.errors.value" @errors="telemetry.setErrors" support-link @open-update-source="router.navigate(ROUTES.PANEL_SETTINGS)" :include-prerelease="includePrerelease" @channel-change="setIncludePrerelease" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
-+        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" :on-refresh="() => announcements.refresh(true)" support-link @open-update-source="router.navigate(ROUTES.PANEL_SETTINGS)" :include-prerelease="includePrerelease" @channel-change="setIncludePrerelease" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
++        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
          <SyncSettingsPage
            v-else-if="entry.id === ROUTES.SYNC_FEATURES"
            :clipboard-sync-enabled="clipboardSyncEnabled"
-@@ -158,12 +158,10 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
+@@ -78,13 +77,11 @@
+           :tools="toolsMenuItems"
+           :theme-mode="themeMode"
+           :locale="locale" :locale-choice="localeChoice" :system-locale="systemLocale"
+-          :include-prerelease="includePrerelease"
+           :current-version="currentVersion"
+           :is-admin="isAdmin"
+           :actions="toolsCtx"
+           @theme-change="setTheme"
+           @locale-change="setLocaleChoice"
+-          @channel-change="setIncludePrerelease"
+           @webui-navigate="openWebUi"
+           @open-guide="openWelcome"
+           @open-remote="remoteOpen = true"
+@@ -105,27 +102,22 @@
+     </div>
+     <MContextMenu ref="contextMenu" @select="onContextSelect" />
+     <MContextProvider :locale="locale" :callbacks="ctxCallbacks" :capabilities="{ product: 'panel', developer: developerMode.enabled.value }" />
+-    <DevReportHost :locale="locale" />
+     <!-- every uncaught error is drawn in our own surface: the way back, the restart of Sunshine, then copy, download and the report to the developers -->
+-    <MErrorHost :locale="locale" report-sheet :can-go-back="nav.canPop.value" :host-online="hostConn.state.status === 'online'" :restart="() => hostConn.restart('service')" :doctor="openDoctor" :open-url="actions_openExternal" @back="errorBack" />
++    <MErrorHost :locale="locale" :can-go-back="nav.canPop.value" :host-online="hostConn.state.status === 'online'" :restart="() => hostConn.restart('service')" :doctor="openDoctor" :open-url="actions_openExternal" @back="errorBack" />
+     <!-- 更多 of the bottom bar: what the bar has no room for -->
+     <MSheet v-model="moreOpen" :title="t.m3e.nav.moreTitle" side="end" :close-label="t.m3e.home.done">
+       <div class="panel-more-version"><MBrand :name="PRODUCT_NAME" :size="20" /><MCaptionVersion :version="currentVersion" :build="buildInfo" :os="osName()" :locale="locale" :update="notice.version" @copied="onVersionCopied" @open-update="moreGo(openUpdates)" /></div>
+       <MGroup>
+         <!-- what the caption bar has no room for (its tier, MCaption): in the order it has there -->
+         <MItem v-if="caption.tier.value >= 5" action icon="person_add" :title="connectT.title" :disabled="hostUnusable" @click="moreGo(() => connect.show('pair'))" />
+-        <MItem v-if="caption.tier.value >= 4" action icon="notifications" :title="announcementTexts(locale).button" @click="moreGo(() => router.navigate(ROUTES.ANNOUNCEMENTS))" />
+-        <MItem v-if="caption.tier.value >= 4" action icon="feedback" :title="feedbackTexts(locale).button" @click="moreGo(() => openFeedbackHere({}))" />
+         <MItem action icon="search" :title="t.m3e.search" @click="moreGo(() => uni.show())" />
+         <MItem action icon="settings" :title="t.m3e.nav.settings" :text="settingsList.lines.value.panel" :tone="notice.dot ? 'warn' : ''" @click="moreGo(() => onRail({ id: 'settings' }))" />
+         <MItem v-if="developerMode.enabled.value" action icon="terminal" :title="devmodeTexts(locale).rail" @click="moreGo(() => router.navigate(ROUTES.DEV_HUB))" />
+         <MItem action icon="palette" :title="appearanceLabel" :text="settingsList.lines.value['config:appearance']" @click="moreGo(() => router.navigate(ROUTES.SETTINGS_HUB, { section: 'appearance' }))" />
+         <MItem action icon="info" :title="aboutTexts(locale).title" :text="aboutLine(currentVersion, helpUpdate, helpTileTexts(locale))" @click="moreGo(() => router.navigate(ROUTES.ABOUT, undefined, { root: true }))" />
+         <MItem action icon="help" :title="t.m3e.nav.help" :text="settingsList.lines.value.help" @click="moreGo(() => onRail({ id: 'help' }))" />
+-        <MItem action icon="favorite" :title="t.m3e.home.sponsor" @click="moreGo(() => { sponsorOpen = true })" />
+       </MGroup>
+     </MSheet>
+-    <MAnnouncementPopup :item="announcements.popup.value" :locale="locale" @shown="announcements.markShown" @acknowledge="announcements.acknowledge" @hide="announcements.hide" @open-url="actions_openExternal" />
+     <MCoachMarks :locale="locale" storage-key="foundation.coach.panel" guide-key="foundation.guide.panel" />
+     <MRemoteWindow v-model="remoteOpen" :locale="locale" :state="remoteData.state" :callbacks="remoteData.callbacks" />
+     <MConnectDialog v-model="connect.open.value" v-model:tab="connect.tab.value" v-model:os="connect.os.value" :assets-of="connect.assetsOf" :version-of="connect.versionOf" :locale="locale" :qr="connect.matrix" :pair-qr="connect.pairQr" :count="hostClients.length" :latest="hostClients.length ? hostClients[hostClients.length - 1].name : ''" :close-label="t.m3e.home.done"
+@@ -133,7 +125,6 @@
+     <MPairPrompt :requests="pairing.requests.value" :locale="locale" @submit="onPairSubmit" @reject="(id) => pairing.reject(id)" @install="connect.show('install')" />
+     <PanelPending :locale="locale" @go="onPendingGo" />
+     <PanelBusyLayer />
+-    <MSupportSheet v-model="sponsorOpen" :title="t.m3e.home.sponsorTitle" :sections="sponsorSections" :close-label="t.m3e.home.done" @open="(it) => actions_openExternal(it.url)" />
+     <UpdateDialog
+       v-if="showUpdateDialog"
+       v-model="showUpdateDialog"
+@@ -158,12 +149,10 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
  import { installMenuPopup } from '../composables/menuPopup.js'
  import { installSearchShortcut } from '../composables/searchShortcut.js'
  import { installTrayTheme } from '../composables/trayTheme.js'
@@ -421,16 +1558,45 @@ index 7b737b9..24cba79 100644
  import { SEARCH_INDEX } from '@settings-data'
  import { settingsHash } from 'foundation-ui/settings/index.js'
  import { settingsLabel } from '../composables/settingsLabel.js'
-@@ -316,7 +314,7 @@ useSystemNotices({
+@@ -181,7 +170,6 @@ import StreamHubPage from './m3e/StreamHubPage.vue'
+ import ControlPanelPage from './ControlPanelPage.vue'
+ import MicrophonePage from './m3e/MicrophonePage.vue'
+ import UsbPage from './m3e/UsbPage.vue'
+-import { registerPanelReport } from '../composables/developerReport.js'
+ import ComponentStatusPage from './m3e/ComponentStatusPage.vue'
+ import SunshineServicePage from './m3e/SunshineServicePage.vue'
+ import { serviceTexts } from 'foundation-ui/service'
+@@ -243,7 +231,6 @@ const { t, locale, choice: localeChoice, setChoice: setLocaleChoice, systemLocal
+ const {
+   isMaximized, isAdmin, showUpdateDialog, updateInfo, currentVersion, skippedVersion, router, themeMode, setTheme,
+   openVddSettings, openWelcome, openWebStream, openAiAssistant, openControllers, openRtxHdr, skipVersion,
+-  includePrerelease, setIncludePrerelease,
+ } = useSidebarState()
+ const { minimizeWindow, toggleMaximize, closeWindow } = useWindowControls(isMaximized)
+ // the shared appearance (wallpaper, colour, light/dark); light/dark goes through the panel's own theme switch
+@@ -316,11 +303,7 @@ useSystemNotices({
    update: () => ({ state: updateInfo.value && !updateInfo.value.is_latest ? 'available' : '', next: updateInfo.value?.version || '' }),
  })
  // the developers' answers to the feedback this window sent go to the same status button (and open in the sheet DevReportHost draws)
 -useFeedbackReplies({ locale })
+-const sponsorSections = computed(() => [
+-  { title: t.value.m3e.home.sponsorTitle, items: SPONSORS.map((x) => ({ id: x.id, icon: 'favorite', title: x.label, url: sponsorUrl(x, locale.value) })) },
+-  { items: [{ id: 'star', icon: 'star', title: t.value.m3e.home.star, url: 'https://github.com/AlkaidLab/foundation-sunshine' }, { id: 'qq', icon: 'groups', title: t.value.m3e.home.qq, url: 'https://qm.qq.com/q/AfMQoyKrkc' }] },
+-])
 +
- const sponsorSections = computed(() => [
-   { title: t.value.m3e.home.sponsorTitle, items: SPONSORS.map((x) => ({ id: x.id, icon: 'favorite', title: x.label, url: sponsorUrl(x, locale.value) })) },
-   { items: [{ id: 'star', icon: 'star', title: t.value.m3e.home.star, url: 'https://github.com/AlkaidLab/foundation-sunshine' }, { id: 'qq', icon: 'groups', title: t.value.m3e.home.qq, url: 'https://qm.qq.com/q/AfMQoyKrkc' }] },
-@@ -468,21 +466,7 @@ function simulateHost(kind) {
+ const actions_openExternal = (url) => openExternalUrl(url)
+ const nav = router.nav
+ // ---- the version in the caption bar and the notice of a waiting update (kept from the checks the updater already runs; nothing here asks the network)
+@@ -447,7 +430,7 @@ window.addEventListener('panel-force-host-state', forceHostState)
+ window.addEventListener('panel-force-proxy-state', forceProxyState)
+ onBeforeUnmount(() => { window.removeEventListener('panel-force-host-state', forceHostState); window.removeEventListener('panel-force-proxy-state', forceProxyState) })
+ // the pages of the panel itself, which work without the host: 面板设置, 个性化, 帮助与关于, 公告 (from the announcement feed), the diagnostics, 米塔 AI, the guide
+-const NEEDS_NO_HOST = new Set([ROUTES.DOCTOR, ROUTES.RESET, ROUTES.SUNSHINE_SERVICE, ROUTES.DEVELOPER, ROUTES.PANEL_SETTINGS, ROUTES.SYNC_FEATURES, ...APPEARANCE_ROUTES, ROUTES.AI_ASSISTANT, ROUTES.HELP, ROUTES.ABOUT, ROUTES.ANNOUNCEMENTS, ROUTES.SETTINGS_HUB, ROUTES.DIAGNOSTICS, ROUTES.WELCOME, ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEV_HUB])
++const NEEDS_NO_HOST = new Set([ROUTES.DOCTOR, ROUTES.RESET, ROUTES.SUNSHINE_SERVICE, ROUTES.DEVELOPER, ROUTES.PANEL_SETTINGS, ROUTES.SYNC_FEATURES, ...APPEARANCE_ROUTES, ROUTES.AI_ASSISTANT, ROUTES.HELP, ROUTES.ABOUT, ROUTES.SETTINGS_HUB, ROUTES.DIAGNOSTICS, ROUTES.WELCOME, ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEV_HUB])
+ // The host cannot be used for one of three causes, and the content area is then ONE status page (MScene status): the host is down, it runs and does not answer, or the panel's own proxy does not answer the window.
+ // The rail and the caption bar stay: the pages of the panel itself (NEEDS_NO_HOST) still work and open as always. What needs the host does not look live: the pages give way to the status page and are inert, the
+ // frame stays mounted but hidden, so an unsaved edit is there when the connection is back, and 连接设备 (it pairs through the host) is disabled.
+@@ -468,21 +451,7 @@ function simulateHost(kind) {
  }
  const back = () => nav.pop()
  // the way out of the error surface: the previous page, or the overview when there is none
@@ -453,7 +1619,16 @@ index 7b737b9..24cba79 100644
  const errorBack = () => { if (nav.canPop.value) nav.pop(); else router.navigate(ROUTES.HOME) }
  const osName = () => (typeof navigator === 'undefined' ? '' : String(navigator.userAgentData?.platform || navigator.platform || ''))
  // the last host log lines go along with a report (scrubbed by buildReport): read once at start, as the Web UI does
-@@ -522,7 +506,7 @@ const railLabel = (id) => (id === 'developer' ? devmodeTexts(locale.value).rail
+@@ -497,8 +466,6 @@ const refreshLogs = async () => {
+ }
+ const errorContext = () => ({ product: 'panel', version: currentVersion.value || '', os: osName(), page: String(router.currentRoute.value || ''), locale: String(locale.value), logs: String(recentLogText.value || '').split('\n').slice(-40).join('\n'), components: `panel=${currentVersion.value || '?'}` })
+ setErrorContext(errorContext)
+-// the report and sign-in sheets of foundation-ui get what only this window has (the capture, the log, the environment, saving a file, the browser, the anonymous send)
+-registerPanelReport({ locale: () => locale.value, version: () => currentVersion.value || '', errorContext, hostNames: () => [hostConfig.value?.sunshine_name, ...hostClients.value.map((c) => c.name)].filter(Boolean) })
+ const DEV_PAGES = [ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEVELOPER]
+ const devHubPages = computed(() => [{ id: 'issues', route: ROUTES.DEV_ISSUES }, { id: 'logs', route: ROUTES.DEV_LOGS }, { id: 'api', route: ROUTES.DEV_API }, { id: 'flags', route: ROUTES.DEV_FLAGS }, { id: 'build', route: ROUTES.DEV_BUILD }, { id: 'tests', route: ROUTES.DEV_TESTS }, { id: 'options', route: ROUTES.DEVELOPER }])
+ const leaveDeveloper = () => router.navigate(ROUTES.HOME)
+@@ -522,7 +489,7 @@ const railLabel = (id) => (id === 'developer' ? devmodeTexts(locale.value).rail
  // Developer mode (seven taps on the version in 关于): the row of 开发者选项 in 系统, and the overlays the page chose, applied at start
  const developerMode = useDeveloperMode()
  const devActivity = useDevActivity() // the dot of the 开发者 rail: something new in the host's repository since the last look at Issue 与 PR
@@ -462,7 +1637,21 @@ index 7b737b9..24cba79 100644
  const runtimeView = computed(() => ({ ...runtime, developer: developerMode.enabled.value, dev: devmodeTexts(locale.value), developerTitle: developerTexts(locale.value).title, rtssInstalled: rtssInstalled.value === true, lines: settingsList.lines.value, statusTitle: statusTexts(locale.value).title, serviceTitle: serviceTexts(locale.value).title, diagTitle: diagnosticsTexts(locale.value).title, doctorTitle: doctorTexts(locale.value).title, resetTitle: resetTexts(locale.value).title }))
  const listItems = (id) => pageItems(t.value, id, runtimeView.value)
  // The stream settings are the shared model (categories in groups with a live line, search of every setting, recently used)
-@@ -689,7 +673,7 @@ onMounted(async () => {
+@@ -675,21 +642,17 @@ onMounted(async () => {
+   pairing.start()
+   window.addEventListener('message', onFramePin)
+   try { const { listen } = await import('@tauri-apps/api/event'); unlistenConnect = await listen('open-connect', (event) => connect.show(event.payload?.tab === 'install' ? 'install' : 'pair')) } catch { /* not in the app window */ }
+-  // the tray menu's 反馈问题… opens the one feedback panel; a crash that was recovered at the start asks once whether to tell the developers (a short decision in a centred dialog, then the drawer); the answer of `crash_recovered_ask` is true once, when the previous run left a crash report behind
+   try {
+     const { listen } = await import('@tauri-apps/api/event')
+-    unlistenFeedback = await listen('open-feedback', () => { void openFeedbackHere({}) })
+     unlistenShowMessage = await listen('show-message', (event) => {
+       const msg = String(event?.payload?.message || '').trim()
+       if (msg) useNotify().snack(msg)
+     })
+-    if (await invoke('crash_recovered_ask').catch(() => false)) askDevReport('crash')
+     // the answer (feedback sent, or let go) is what stops the question: a program that ends before it asks again at the next start
+-    stopCrashWatch = watch(() => devReport.decision, (now, was) => { if (was === 'crash' && !now) invoke('crash_recovered_answered').catch(() => {}) })
    } catch { /* not in the app window */ }
  })
  onBeforeUnmount(() => { pairing.stop(); window.removeEventListener('message', onFramePin); if (unlistenConnect) unlistenConnect(); if (unlistenFeedback) unlistenFeedback(); if (unlistenShowMessage) unlistenShowMessage(); stopCrashWatch?.(); removeErrorHandlers?.() })
@@ -471,20 +1660,513 @@ index 7b737b9..24cba79 100644
  // what the buttons of 日志与诊断 do, from the search: the same host calls, the answer in the snackbar
  const hostAction = async (path, doneText, method = 'POST') => {
    try {
+@@ -724,7 +687,6 @@ const actionHandlers = {
+   doctor: () => openDoctor(),
+   resetSettings: () => jumpTo(ROUTES.RESET),
+   // 反馈: the form of MErrorHost (mounted below, so it is always there); the help page has the same row
+-  feedback: () => { useErrors().reportFeedback() },
+ }
+ const searchDocs = computed(() => [
+   ...settingDocs(searchItems.value, { prefix: settingsPlace, locale: locale.value }),
+@@ -911,7 +873,6 @@ const ctxCallbacks = {
+   openWebUi: async () => { const base = String((await sunshine.getUrl()) || ''); if (base) await openExternalUrl(base) },
+   openDevtools: () => { invoke('dev_open_devtools').catch(() => useNotify().snack(devmodeTexts(locale.value).ctxDevtoolsFail)) },
+   // 反馈此处的问题: the one feedback panel, with the page and what was under the pointer (the text shows in the panel and is not sent)
+-  reportHere: ({ place, text }) => { void openFeedbackHere({ place, text }) },
+   get pet() { return [{ id: 'pet-settings', label: contextTexts(locale.value).petSettings, icon: 'pets', run: () => openPanelPage('pet') }] },
+ }
+ // the rows that have a tile on the overview that opens them: 固定到概览 pins that tile (the same functions as the pin of the search results)
+@@ -940,7 +901,6 @@ const actions_openUrl = async (item) => {
+ // Old call sites speak in short ids; each maps to a destination.
+ const openDestination = (id) => jumps.jump(() => {
+   if (id === 'check-update') { handleCheckForUpdates(); return }
+-  if (id.startsWith('announcement:')) { router.navigate(ROUTES.ANNOUNCEMENTS, { id: id.slice(13) }); return }
+   if (id.startsWith('setting:')) { const entry = searchItems.value.find((e) => e.keyName === id.slice(8)); if (entry) onSearch(entry); return }
+   if (id === 'welcome') { openWelcome(); return }
+   // the pairing sheet and the new application editor open at once: the Web pages read #pairing and #guide-add
+diff --git a/src/renderer/components/UpdateDialog.vue b/src/renderer/components/UpdateDialog.vue
+index d4625e1..366419a 100644
+--- a/src/renderer/components/UpdateDialog.vue
++++ b/src/renderer/components/UpdateDialog.vue
+@@ -1,416 +1,22 @@
+ <template>
+-  <MUpdateSheet
+-    v-model="visible"
+-    :phase="phase"
+-    :current="isLatest ? '' : currentVersion"
+-    :next="updateInfo?.version || ''"
+-    :channel="channel"
+-    :notes="sheet?.notes || null"
+-    :drivers="sheet?.drivers || null"
+-    :progress="download.progress"
+-    :downloaded="download.downloaded"
+-    :total="download.total || updateInfo?.download_size || 0"
+-    :source="download.source"
+-    :download-phase="download.downloadPhase"
+-    :install-stage="installStage"
+-    :install-detail="installDetail"
+-    :wait-hint="installWaitHint"
+-    :error-text="errorText"
+-    :error-step="errorStep"
+-    :mirror-host="mirrorHost"
+-    :has-release-page="!!sheet?.releasePage"
+-    :can-skip="!isLatest"
+-    :locale="locale"
+-    :close-label="t.updateDialog.close"
+-    @update="handleDownload"
+-    @restart="handleInstall(downloadedFilePath)"
+-    @later="handleCancel"
+-    @skip="handleSkipVersion"
+-    @retry="handleRetry"
+-    @open-release="handleOpenBrowser()"
+-    @open-changelog="handleOpenBrowser"
+-  >
+-    <template v-if="latestNote || fallbackNote || skippedNote || canUseGithub" #notice>
+-      <MBanner v-if="latestNote" tone="info" icon="info">{{ latestNote }}</MBanner>
+-      <MBanner v-if="fallbackNote" tone="info" icon="swap_horiz">{{ fallbackNote }}</MBanner>
+-      <MBanner v-if="skippedNote" tone="info" icon="sync_problem">{{ skippedNote }}</MBanner>
+-      <div v-if="canUseGithub" class="m-update-github">
+-        <MButton variant="outlined" icon="cloud_download" @click="handleDownloadFromGithub">{{ t.updateDialog.useGithub }}</MButton>
+-      </div>
+-    </template>
+-  </MUpdateSheet>
++  <MSheet v-model="visible" title="EternalSunshine · GitHub Releases" :close-label="t.updateDialog.close">
++    <MGroup>
++      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalSunshine 1.0.0" />
++      <MItem action icon="open_in_new" :title="t.sidebar.stableChannel" :text="updateInfo?.version || 'GitHub Releases'" @click="openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
++    </MGroup>
++  </MSheet>
+ </template>
+ 
+ <script setup>
+-import { ref, computed, watch, onBeforeUnmount } from 'vue'
+-import { ElMessage, ElMessageBox } from '../composables/notifyMessage.js'
+-import { MBanner, MButton, MUpdateSheet, sheetFromPanelInfo } from 'foundation-ui/vue'
+-import { channelOfVersion, displayVersion as displayRelease, fetchReleaseMetadata, orderedDownloadUrls } from 'foundation-ui/update'
+-import { belongsToUpdate, downloadFailureText, githubUrlOf, isInstallerMismatch, skipNote } from '../composables/updateSources.js'
+-import { useUpdateSource } from '../composables/useUpdateSource.js'
+-import { mirrorFallbackText } from '../composables/mirrorFallback.js'
+-import { useUpdateDownload } from '../composables/updateDownload.js'
++import { computed } from 'vue'
++import { MGroup, MItem, MSheet } from 'foundation-ui/vue'
+ import { useI18n } from '../desktop/i18n/index.js'
+-
+-const { t, locale } = useI18n()
+-const updateSource = useUpdateSource()
+-
+-const DOWNLOAD_ERROR_MESSAGE_KEYS = Object.freeze({
+-  setup_failed: 'downloadSetupFailed',
+-  file_preparation_failed: 'downloadFilePreparationFailed',
+-  file_finalization_failed: 'downloadFileFinalizationFailed',
+-  sources_exhausted: 'downloadSourcesFailed',
+-  no_verified_source: 'downloadNoSource',
+-})
+-
+-const props = defineProps({
+-  modelValue: { type: Boolean, default: false },
+-  updateInfo: { type: Object, default: null },
+-  currentVersion: { type: String, default: '0.0.0' },
+-})
+-
++import { openExternalUrl } from '../tauri-adapter.js'
++const { t } = useI18n()
++const props = defineProps({ modelValue: Boolean, updateInfo: Object, currentVersion: String })
+ const emit = defineEmits(['update:modelValue', 'close', 'skip-version'])
+-
+ const visible = computed({
+   get: () => props.modelValue,
+-  set: (val) => emit('update:modelValue', val),
+-})
+-
+-const updateDownload = useUpdateDownload()
+-const isDownloading = computed(() => updateDownload.state.active)
+-const download = computed(() => updateDownload.state)
+-// the finished file counts only when it is the installer of the update this sheet offers: the native task keeps the LAST download, which can be an earlier release's
+-const downloadedFilePath = computed(() => {
+-  const { path, sha256, filename } = updateDownload.state
+-  return path && belongsToUpdate({ sha256, filename }, props.updateInfo) ? path : ''
+-})
+-const isInstalling = ref(false)
+-const installStage = ref('idle')
+-const installDetail = ref('')
+-const installWaitHint = ref('')
+-const installLastEventAt = ref(0)
+-const errorText = ref('')
+-const errorStep = ref('download')
+-const channel = ref('')
+-const mirrorHost = ref('')
+-// "改用 GitHub 下载": the person's choice for this update; Retry keeps it
+-const onlySource = ref('')
+-let installProgressUnlisten = null
+-let installWaitTimer = null
+-
+-// the download did not come from Mirror酱 although it is the chosen source: one sentence with the reason and the source that took over
+-const fallbackNote = computed(() => mirrorFallbackText(updateDownload.state.fallbackReason, updateDownload.state.source, t.value.updateDialog.mirrorFallback))
+-// sources that were left out for this release (CNB or Mirror酱 not synced yet) and the one that took over
+-const skippedNote = computed(() => (updateDownload.state.version === props.updateInfo?.version
+-  ? skipNote(updateDownload.state.skipped, props.updateInfo?.version, updateDownload.state.source, { skip: t.value.updateDialog.sourceSkip, usedInstead: t.value.updateDialog.sourceUsedInstead })
+-  : ''))
+-// the way out of a failed download or install that does not depend on the mirrors: GitHub carries the release, and it was not the only thing tried
+-// (not when GitHub itself was left out for this release or was tried and failed: asking it again alone changes nothing)
+-const canUseGithub = computed(() => phase.value === 'error' && !!githubUrlOf(props.updateInfo) && onlySource.value !== 'github'
+-  && ![...updateDownload.state.skipped, ...updateDownload.state.failed].some((entry) => entry?.source === 'GitHub'))
+-const isLatest = computed(() => !!props.updateInfo?.is_latest)
+-// "up to date" plus what else is true: the installed version is a prerelease and nothing newer exists
+-const latestNote = computed(() => (isLatest.value && props.updateInfo?.latest_note === 'installed_prerelease_no_newer' ? t.value.updateDialog.latestNoteInstalledPrerelease : ''))
+-
+-// Notes, driver notice, release page and installer facts of the update the host reported.
+-const sheet = computed(() => sheetFromPanelInfo(props.updateInfo, { current: props.currentVersion }))
+-
+-const phase = computed(() => {
+-  if (isLatest.value) return 'latest'
+-  if (errorText.value) return 'error'
+-  if (isInstalling.value) return 'installing'
+-  if (isDownloading.value) return 'downloading'
+-  // 安装包已就绪：本次下载完成或上次会话已完整下载，可直接安装
+-  if (downloadedFilePath.value) return 'ready'
+-  return 'available'
+-})
+-
+-const resetDownloadState = () => updateDownload.discard()
+-
+-const clearInstallProgressListener = () => {
+-  if (installProgressUnlisten) {
+-    installProgressUnlisten()
+-    installProgressUnlisten = null
+-  }
+-}
+-
+-const clearInstallWaitTimer = () => {
+-  if (installWaitTimer) {
+-    clearInterval(installWaitTimer)
+-    installWaitTimer = null
+-  }
+-}
+-
+-const markInstallProgressSeen = () => {
+-  installLastEventAt.value = Date.now()
+-  installWaitHint.value = ''
+-}
+-
+-const startInstallWaitTimer = () => {
+-  clearInstallWaitTimer()
+-  markInstallProgressSeen()
+-  installWaitTimer = setInterval(() => {
+-    if (!isInstalling.value || installStage.value === 'failed') return
+-    const elapsedMs = Date.now() - installLastEventAt.value
+-    if (elapsedMs >= 60000) {
+-      installWaitHint.value = t.value.updateDialog.installLongWaitHint
+-    } else if (elapsedMs >= 15000) {
+-      installWaitHint.value = t.value.updateDialog.installWaitHint
+-    } else {
+-      installWaitHint.value = ''
+-    }
+-  }, 1000)
+-}
+-
+-const resetInstallProgress = () => {
+-  installStage.value = 'idle'
+-  installDetail.value = ''
+-  installWaitHint.value = ''
+-  installLastEventAt.value = 0
+-  clearInstallWaitTimer()
+-}
+-
+-const getTauriApis = async () => {
+-  const [{ invoke }, { listen }] = await Promise.all([import('@tauri-apps/api/core'), import('@tauri-apps/api/event')])
+-  return { invoke, listen }
+-}
+-
+-// The update info carries no channel; the metadata the updater read says which channel the version belongs to.
+-// Both hosts are asked at once, the answer of the mirror is reported when the main host did not answer.
+-let metadataId = 0
+-const resolveChannel = async () => {
+-  const id = ++metadataId
+-  channel.value = ''
+-  mirrorHost.value = ''
+-  const version = props.updateInfo?.version
+-  if (!version || isLatest.value) return
+-  const result = await fetchReleaseMetadata()
+-  if (id !== metadataId || !result.ok) return
+-  channel.value = channelOfVersion(result.metadata, version)
+-  mirrorHost.value = result.fallback ? result.host : ''
+-}
+-
+-// 打开对话框时检查 temp 目录是否已有完整下载的安装包（上次取消安装或关闭应用时遗留）
+-let cacheCheckId = 0
+-const checkCachedInstaller = async () => {
+-  if (isLatest.value || !props.updateInfo?.download_name) return
+-  const checkId = ++cacheCheckId
+-  const filename = props.updateInfo.download_name
+-  try {
+-    const { invoke } = await getTauriApis()
+-    const cached = await invoke('check_cached_update', {
+-      filename,
+-      expectedSize: props.updateInfo.download_size || null,
+-      expectedSha256: props.updateInfo.download_sha256 || null,
+-      assetType: props.updateInfo.download_type || null,
+-      targetVersion: props.updateInfo.version || null,
+-    })
+-    if (
+-      cached &&
+-      checkId === cacheCheckId &&
+-      visible.value &&
+-      props.updateInfo?.download_name === filename &&
+-      !isDownloading.value &&
+-      !isInstalling.value
+-    ) {
+-      updateDownload.adoptCached(cached, props.updateInfo)
+-    }
+-  } catch (error) {
+-    console.warn('Failed to check cached installer:', error)
+-  }
+-}
+-
+-const downloadErrorMessage = (error) => {
+-  const code = error && typeof error === 'object' ? error.code : ''
+-  console.error('Download update failed', error)
+-  const dialog = t.value.updateDialog
+-  const codes = Object.fromEntries(Object.entries(DOWNLOAD_ERROR_MESSAGE_KEYS).map(([key, name]) => [key, dialog[name]]))
+-  codes.default = dialog.downloadFailed
+-  const version = props.updateInfo?.version || ''
+-  return downloadFailureText(
+-    { code, skipped: error?.skipped ?? updateDownload.state.skipped, version },
+-    { codes: Object.fromEntries(Object.entries(codes).map(([key, text]) => [key, String(text || '').replaceAll('{version}', displayRelease(version))])), skip: dialog.sourceSkip },
+-  )
+-}
+-
+-const handleDownloadFromGithub = () => {
+-  onlySource.value = 'github'
+-  handleDownload()
+-}
+-
+-const handleDownload = async () => {
+-  const downloadUrl = props.updateInfo?.download_url
+-  if (!downloadUrl) {
+-    ElMessage.warning(t.value.updateDialog.noDownloadUrl)
+-    return
+-  }
+-
+-  resetDownloadState()
+-  errorText.value = ''
+-
+-  try {
+-    const filename = props.updateInfo.download_name || `sunshine-update-${props.updateInfo.version}.exe`
+-    // the host that is tried first follows the interface language and the source of the update settings; the other is the one tried when it fails
+-    const githubOnly = onlySource.value === 'github' ? githubUrlOf(props.updateInfo) : ''
+-    const urls = githubOnly
+-      ? { url: githubOnly, fallbackUrl: null }
+-      : orderedDownloadUrls({ url: downloadUrl, fallbackUrl: props.updateInfo.download_fallback_url || '' }, { source: updateSource.source.value, hasCdk: updateSource.hasCdk.value, locale: locale.value })
+-    const result = await updateDownload.start({
+-      url: urls.url,
+-      fallbackUrl: urls.fallbackUrl,
+-      filename,
+-      expectedSize: props.updateInfo.download_size || null,
+-      expectedSha256: props.updateInfo.download_sha256 || null,
+-      assetType: props.updateInfo.download_type || null,
+-      // the sources are checked against this release: one that lists another release is left out, not mixed in
+-      targetVersion: props.updateInfo.version || null,
+-      onlySource: githubOnly ? 'github' : null,
+-    })
+-
+-    if (!result.ok) {
+-      console.error('Download update returned an unsuccessful result', result)
+-      errorStep.value = 'download'
+-      errorText.value = downloadErrorMessage({ code: result.errorCode, skipped: updateDownload.state.skipped })
+-    }
+-  } catch (error) {
+-    errorStep.value = 'download'
+-    errorText.value = downloadErrorMessage(error)
+-  }
+-}
+-
+-const handleInstall = async (filePath) => {
+-  try {
+-    await ElMessageBox.confirm(
+-      t.value.updateDialog.installConfirm,
+-      t.value.updateDialog.installTitle,
+-      { confirmButtonText: t.value.updateDialog.installConfirmBtn, cancelButtonText: t.value.updateDialog.cancelBtn, type: 'warning' }
+-    )
+-
+-    errorText.value = ''
+-    isInstalling.value = true
+-    resetInstallProgress()
+-    installStage.value = 'downloaded'
+-    startInstallWaitTimer()
+-
+-    const { invoke, listen } = await getTauriApis()
+-    clearInstallProgressListener()
+-    installProgressUnlisten = await listen('install-progress', (event) => {
+-      const payload = event.payload || {}
+-      if (payload.stage) installStage.value = payload.stage
+-      installDetail.value = payload.detail || ''
+-      markInstallProgressSeen()
+-      if (payload.terminal) clearInstallWaitTimer()
+-    })
+-
+-    await invoke('install_update', {
+-      filePath,
+-      targetVersion: props.updateInfo?.version || null,
+-      expectedSize: props.updateInfo?.download_size || null,
+-      expectedSha256: props.updateInfo?.download_sha256 || null,
+-      darkTheme: document.documentElement?.getAttribute('data-bs-theme') === 'dark',
+-    })
+-
+-    ElMessage.success(t.value.updateDialog.installStarted)
+-  } catch (error) {
+-    if (error !== 'cancel') {
+-      clearInstallWaitTimer()
+-      clearInstallProgressListener()
+-      isInstalling.value = false
+-      if (isInstallerMismatch(error)) {
+-        // the file was the installer of another build (the native side has deleted it): the install is not offered again, the download is
+-        console.error('The downloaded installer is not the one of this update', error)
+-        updateDownload.discard()
+-        errorStep.value = 'download'
+-        errorText.value = t.value.updateDialog.installerMismatch.replaceAll('{version}', displayRelease(props.updateInfo?.version || ''))
+-        return
+-      }
+-      errorStep.value = 'install'
+-      errorText.value = t.value.updateDialog.installError.replace('{error}', error)
+-    }
+-  }
+-}
+-
+-// Retry plans the sources again: a finished installer is installed, anything else is downloaded again, and the native side puts a source whose file failed behind the others
+-const handleRetry = () => {
+-  errorText.value = ''
+-  if (downloadedFilePath.value) handleInstall(downloadedFilePath.value)
+-  else handleDownload()
+-}
+-
+-const handleOpenBrowser = async (url) => {
+-  // the release page, or the address a link of the sheet asks for (the full changelog)
+-  const releasePage = typeof url === 'string' ? url : sheet.value?.releasePage
+-  if (!releasePage) {
+-    ElMessage.warning(t.value.updateDialog.noReleasePage)
+-    return
+-  }
+-
+-  try {
+-    const { invoke } = await getTauriApis()
+-    await invoke('open_external_url', { url: releasePage })
+-  } catch (error) {
+-    ElMessage.error(t.value.updateDialog.openBrowserError.replace('{error}', error))
+-  }
+-}
+-
+-const handleCancel = () => {
+-  visible.value = false
+-  emit('close')
+-}
+-
+-const handleSkipVersion = () => {
+-  const version = props.updateInfo?.version
+-  if (version) {
+-    emit('skip-version', version)
+-  }
+-  visible.value = false
+-  emit('close')
+-}
+-
+-const resetState = () => {
+-  // a file, a failure or a note of an earlier release is not shown for this one
+-  updateDownload.reconcile(props.updateInfo)
+-  // An update download outlives this sheet: reopening it must show the
+-  // transfer, not erase it.
+-  if (!isDownloading.value && !downloadedFilePath.value) resetDownloadState()
+-  isInstalling.value = false
+-  errorText.value = updateDownload.state.errorCode
+-    ? downloadErrorMessage({ code: updateDownload.state.errorCode })
+-    : ''
+-  resetInstallProgress()
+-  clearInstallProgressListener()
+-}
+-
+-onBeforeUnmount(() => {
+-  metadataId += 1
+-  clearInstallWaitTimer()
+-  clearInstallProgressListener()
++  set: (value) => { emit('update:modelValue', value); if (!value) emit('close') },
+ })
+-
+-// the update the sheet offers can change while it is open (a later check finds a newer release): what belongs to the earlier one goes
+-watch(
+-  () => [props.updateInfo?.version, props.updateInfo?.download_sha256],
+-  () => {
+-    if (updateDownload.reconcile(props.updateInfo)) errorText.value = ''
+-    if (props.modelValue) checkCachedInstaller()
+-  },
+-)
+-
+-watch(
+-  () => props.modelValue,
+-  (newVal) => {
+-    if (newVal) {
+-      onlySource.value = ''
+-      resetState()
+-      updateDownload.refresh(props.updateInfo)
+-      checkCachedInstaller()
+-      resolveChannel()
+-    }
+-  },
+-  { immediate: true },
+-)
+ </script>
+-
+-<style scoped>
+-.m-update-github { display: flex; justify-content: flex-start; margin-block: 0 4px; }
+-</style>
 diff --git a/src/renderer/components/feedbackEntry.test.js b/src/renderer/components/feedbackEntry.test.js
-index 268c952..098d33e 100644
+index 268c952..14af089 100644
 --- a/src/renderer/components/feedbackEntry.test.js
 +++ b/src/renderer/components/feedbackEntry.test.js
-@@ -43,17 +43,15 @@ test('the tray menu opens the feedback panel, and a crash left by the previous r
-   for (const word of ['反馈问题…', 'Send feedback…', 'フィードバックを送る…']) assert.ok(rust('tray.rs').includes(`feedback: "${word}"`), word)
-   assert.match(rust('main.rs'), /commands::crash_recovered_ask,/)
-   assert.match(rust('commands.rs'), /pub fn crash_recovered_ask\(\) -> bool \{\s*crate::crash::take_recovered\(\)/)
+@@ -13,7 +13,7 @@ test('帮助与关于 has the 反馈问题 tile with 软件更新, 主机体检
+   assert.ok(!/<MFeedbackRow/.test(page), 'one entry for 反馈 on the page: the tile (it opens the same form)')
+   assert.ok(!/health_and_safety|icon="download"/.test(page), 'the rows the tiles stand for are gone from the list')
+   const side = read('./SidebarMenu.vue')
+-  assert.match(side, /feedback: \(\) => \{ useErrors\(\)\.reportFeedback\(\) \}/)
++  assert.doesNotMatch(side, /reportFeedback\(/)
+   assert.match(side, /<MErrorHost :locale="locale"/, 'the form has a host in this window, so the row is always shown')
+ })
+ 
+@@ -22,38 +22,20 @@ test('面板设置 has no account row any more: the report goes straight to the
+   assert.ok(!/MFeedbackAccount/.test(page))
+ })
+ 
+-test('the caption bar has the feedback icon next to the bell, and the context menu entry opens the one feedback panel with no text typed for the person', () => {
++test('caption and context menu omit announcements and reports but keep status', () => {
+   const side = read('./SidebarMenu.vue')
+-  assert.match(side, /<MStatusBell :locale="locale" \/><MFeedbackButton :locale="locale" \/><MAnnouncementButton/)
+-  assert.match(side, /reportHere: \(\{ place, text \}\) => \{ void openFeedbackHere\(\{ place, text \}\) \},/)
+-  assert.ok(!/ctxReport/.test(side))
+-  assert.ok(!/reportHere[^\n]*developerMode/.test(side), 'the context menu callback does not ask for developer mode')
++  assert.match(side, /<MStatusBell /)
++  assert.doesNotMatch(side, /<MFeedbackButton|<MAnnouncement|reportHere:|<DevReportHost/)
+ })
+ 
+-test('the tray menu opens the feedback panel, and a crash left by the previous run asks once whether to tell the developers', () => {
+-  const side = read('./SidebarMenu.vue')
+-  assert.match(side, /listen\('open-feedback', \(\) => \{ void openFeedbackHere\(\{\}\) \}\)/)
+-  assert.match(side, /if \(await invoke\('crash_recovered_ask'\)\.catch\(\(\) => false\)\) askDevReport\('crash'\)/)
+-  const rust = (p) => fs.readFileSync(new URL(`../../../src-tauri/src/${p}`, import.meta.url), 'utf8')
+-  assert.match(rust('tray/actions.rs'), /"feedback" => open_main_panel_and_emit\(app, "feedback", "open-feedback"/)
+-  assert.match(rust('tray/actions.rs'), /fn open_main_panel_and_emit[\s\S]*is_closing\("main"\)[\s\S]*after_closed\([\s\S]*emit_to_main_when_ready/, 'the event waits for a closing main window')
+-  assert.match(rust('tray/menu.rs'), /MenuItem::with_id\(app, "feedback", s\.feedback/)
+-  assert.match(rust('tray/popup_input.rs'), /"about", "feedback", "star_project"/)
+-  assert.match(rust('tray/popup_input.rs'), /put\("feedback", s\.feedback\)/)
+-  for (const word of ['反馈问题…', 'Send feedback…', 'フィードバックを送る…']) assert.ok(rust('tray.rs').includes(`feedback: "${word}"`), word)
+-  assert.match(rust('main.rs'), /commands::crash_recovered_ask,/)
+-  assert.match(rust('commands.rs'), /pub fn crash_recovered_ask\(\) -> bool \{\s*crate::crash::take_recovered\(\)/)
 -  assert.match(rust('crash/mod.rs'), /let \(ask, left\) = asked::unasked_at_start\(&pending\);\s*RECOVERED\.store\(ask, Ordering::SeqCst\);[\s\S]*spawn\(uploader\)/, 'the flag is set before the uploader can remove what is waiting, and only for a report not asked about yet')
-+  assert.doesNotMatch(rust('crash/mod.rs'), /mod upload;|unasked_at_start/)
-   assert.match(rust('crash/mod.rs'), /pub\(crate\) fn take_recovered\(\) -> bool \{\s*RECOVERED\.swap\(false, Ordering::SeqCst\)\s*\}/, 'asking records nothing: a program that ends before the answer asks again')
-   assert.match(rust('crash/mod.rs'), /pub\(crate\) fn mark_answered\(\)[\s\S]*asked::answered\(/, 'the answer is what is recorded: a report that stays pending (upload failed) does not bring the question back')
-   assert.match(rust('main.rs'), /commands::crash_recovered_answered,/)
-   assert.match(side, /watch\(\(\) => devReport\.decision, \(now, was\) => \{ if \(was === 'crash' && !now\) invoke\('crash_recovered_answered'\)/)
+-  assert.match(rust('crash/mod.rs'), /pub\(crate\) fn take_recovered\(\) -> bool \{\s*RECOVERED\.swap\(false, Ordering::SeqCst\)\s*\}/, 'asking records nothing: a program that ends before the answer asks again')
+-  assert.match(rust('crash/mod.rs'), /pub\(crate\) fn mark_answered\(\)[\s\S]*asked::answered\(/, 'the answer is what is recorded: a report that stays pending (upload failed) does not bring the question back')
+-  assert.match(rust('main.rs'), /commands::crash_recovered_answered,/)
+-  assert.match(side, /watch\(\(\) => devReport\.decision, \(now, was\) => \{ if \(was === 'crash' && !now\) invoke\('crash_recovered_answered'\)/)
++test('no tray, crash or dashboard requests for feedback', () => {
++  assert.doesNotMatch(read('./SidebarMenu.vue'), /open-feedback|crash_recovered_ask/)
++  assert.doesNotMatch(read('../../../src-tauri/src/tray/menu.rs'), /"feedback"|"star_github"/)
++  assert.doesNotMatch(read('../../../node_modules/foundation-ui/src/vue/MHomeDash.vue'), /<MStarPrompt/)
  })
  
 -test('the developers\' answers to the feedback of this window go to the status button of the caption bar, once the window is up', () => {
@@ -493,8 +2175,9 @@ index 268c952..098d33e 100644
 -  assert.match(side, /import \{[^}]*useFeedbackReplies[^}]*\} from 'foundation-ui\/vue'/)
 -  assert.equal((side.match(/useFeedbackReplies\(\{ locale \}\)/g) || []).length, 1, 'asked from one place')
 -  assert.ok(side.indexOf('useSystemNotices({') < side.indexOf('useFeedbackReplies({ locale })'), 'after the component notices that share the bell')
+-  assert.match(side, /<DevReportHost :locale="locale" \/>/, 'the sheet of an answer is drawn by the host that draws the feedback panel')
 +  assert.doesNotMatch(side, /useFeedbackReplies/)
-   assert.match(side, /<DevReportHost :locale="locale" \/>/, 'the sheet of an answer is drawn by the host that draws the feedback panel')
++  assert.doesNotMatch(side, /<DevReportHost/)
  })
 diff --git a/src/renderer/components/feedbackSend.test.js b/src/renderer/components/feedbackSend.test.js
 index edce8cc..dbd1a0b 100644
@@ -526,9 +2209,16 @@ index 1ef43c4..46dfa0a 100644
    assert.match(shell, /<MErrorHost[^>]*:restart="\(\) => hostConn\.restart\('service'\)"/, 'the restart of a host that does not answer is the way out')
  })
 diff --git a/src/renderer/components/m3e/AboutPage.vue b/src/renderer/components/m3e/AboutPage.vue
-index 18c0a05..16873db 100644
+index 18c0a05..2922329 100644
 --- a/src/renderer/components/m3e/AboutPage.vue
 +++ b/src/renderer/components/m3e/AboutPage.vue
+@@ -1,5 +1,5 @@
+ <template>
+-  <MAbout :version="currentVersion" :channel="channel" :build="build" :update="update" :sponsors="SPONSORS" :locale="locale" :on-refresh="onRefresh" :consent="consent" :errors="errors" :preview-loader="previewLoader" :support-link="supportLink" @consent="(v) => emit('consent', v)" @errors="(v) => emit('errors', v)" @open-update-source="emit('open-update-source')" :update-channel="includePrerelease ? 'prerelease' : 'stable'" @channel-change="(value) => emit('channel-change', value === 'prerelease')" @check="runCheck" @open-update="emit('open-update')" @open="(url) => emit('open', url)" @developer-off="options?.off()">
++  <MAbout :version="currentVersion" :channel="channel" :build="build" :update="update" :sponsors="SPONSORS" :locale="locale" :on-refresh="onRefresh" :consent="consent" :errors="errors" :preview-loader="previewLoader" :support-link="supportLink" @consent="(v) => emit('consent', v)" @errors="(v) => emit('errors', v)" @open-update-source="emit('open-update-source')" @check="runCheck" @open-update="emit('open-update')" @open="(url) => emit('open', url)" @developer-off="options?.off()">
+     <template #developer><DeveloperOptions ref="options" :locale="locale" @open="emit('open-developer')" /></template>
+   </MAbout>
+ </template>
 @@ -7,7 +7,6 @@
  <script setup>
  import { computed, onMounted, ref } from 'vue'
@@ -550,6 +2240,45 @@ index 18c0a05..16873db 100644
  })
  defineExpose({ runCheck })
  </script>
+diff --git a/src/renderer/components/m3e/aboutChannel.test.js b/src/renderer/components/m3e/aboutChannel.test.js
+index 9a9b931..8675277 100644
+--- a/src/renderer/components/m3e/aboutChannel.test.js
++++ b/src/renderer/components/m3e/aboutChannel.test.js
+@@ -4,14 +4,11 @@ import { readFileSync } from 'node:fs'
+ 
+ const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
+ 
+-test('关于 shows 更新通道 from the panel\'s preference and changes it with the handler of 面板设置', () => {
+-  const page = read('./AboutPage.vue')
+-  assert.match(page, /:update-channel="includePrerelease \? 'prerelease' : 'stable'"/)
+-  assert.match(page, /@channel-change="\(value\) => emit\('channel-change', value === 'prerelease'\)"/)
+-  const menu = read('../SidebarMenu.vue')
+-  const about = menu.split('\n').find((line) => line.includes('<AboutPage '))
+-  assert.match(about, /:include-prerelease="includePrerelease"/)
+-  assert.match(about, /@channel-change="setIncludePrerelease"/)
+-  // the same handler as the switch of 面板设置, so the two always show the same channel
+-  assert.match(menu, /<ControlPanelPage[\s\S]*?:include-prerelease="includePrerelease"[\s\S]*?@channel-change="setIncludePrerelease"/)
++test('About and settings cannot change the stable channel', () => {
++  assert.doesNotMatch(read('./AboutPage.vue'), /:update-channel=|@channel-change=/)
++  assert.doesNotMatch(read('../SidebarMenu.vue'), /@channel-change=/)
++  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
++  assert.match(about, /Parche de EternalSunshine 1\.0\.0/)
++  assert.match(about, /Foundation Sunshine .*6b66314222be/)
++  assert.doesNotMatch(about, /<MSplitButton|<MSeg /)
+ })
+diff --git a/src/renderer/composables/backFirstLevel.test.js b/src/renderer/composables/backFirstLevel.test.js
+index 0e72789..488246a 100644
+--- a/src/renderer/composables/backFirstLevel.test.js
++++ b/src/renderer/composables/backFirstLevel.test.js
+@@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
+ // So `push: true` belongs to exactly the pages opened over another page, never to a place of the rails.
+ const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
+ const router = read('./useRouter.js')
+-const PUSHED = ['ABOUT', 'ANNOUNCEMENTS', 'LATENCY_CLOCK', 'STREAM_TIMER', 'TEST_TOOLS', 'WELCOME']
++const PUSHED = ['ABOUT', 'LATENCY_CLOCK', 'STREAM_TIMER', 'TEST_TOOLS', 'WELCOME']
+ 
+ test('only pages opened over another page are pushed (they alone show Back beside a list)', () => {
+   const pages = router.slice(router.indexOf('export const PAGES = {'), router.indexOf('export const RAILS'))
 diff --git a/src/renderer/composables/hostConnecting.test.js b/src/renderer/composables/hostConnecting.test.js
 index 63e059c..8bca9f8 100644
 --- a/src/renderer/composables/hostConnecting.test.js
@@ -754,11 +2483,73 @@ index 76c249e..a2341c5 100644
 +  assert.doesNotMatch(toolbar, /assets[.]alkaidlab|fetch_remote_bytes|fetch_speech_phrases/)
 +  assert.match(toolbar, /toolbar-spritesheet[.]webp/)
  })
+diff --git a/src/renderer/composables/proxyGate.test.js b/src/renderer/composables/proxyGate.test.js
+index 8032193..aebc950 100644
+--- a/src/renderer/composables/proxyGate.test.js
++++ b/src/renderer/composables/proxyGate.test.js
+@@ -68,6 +68,6 @@ test('the status page is one design for the three causes, in the shell, and the
+ test('the pages of the panel itself still open while the host cannot be used', () => {
+   const shell = fs.readFileSync(new URL('../components/SidebarMenu.vue', import.meta.url), 'utf8')
+   const set = shell.match(/const NEEDS_NO_HOST = new Set\(\[([^\]]+)\]\)/)[1]
+-  for (const route of ['PANEL_SETTINGS', 'HELP', 'ABOUT', 'ANNOUNCEMENTS']) assert.match(set, new RegExp(`ROUTES\\.${route}\\b`), `${route} works without the host`)
++  for (const route of ['PANEL_SETTINGS', 'HELP', 'ABOUT']) assert.match(set, new RegExp(`ROUTES\\.${route}\\b`), `${route} works without the host`)
+   assert.match(set, /\.\.\.APPEARANCE_ROUTES\b/, 'the four pages of 个性化 work without the host')
+ })
+diff --git a/src/renderer/composables/trayWiring.test.js b/src/renderer/composables/trayWiring.test.js
+index 6073d42..f63cf29 100644
+--- a/src/renderer/composables/trayWiring.test.js
++++ b/src/renderer/composables/trayWiring.test.js
+@@ -16,10 +16,10 @@ const mainRs = read('src-tauri/src/main.rs')
+ const trayRs = read('src-tauri/src/tray.rs')
+ 
+ const menuIds = [...menuRs.matchAll(/(?:MenuItem|CheckMenuItem)::with_id\(\s*app,\s*"([a-z_0-9]+)"/g)].map((m) => m[1])
+-const rustIds = [...inputRs.slice(inputRs.indexOf('ITEM_IDS: [&str; 46]')).matchAll(/"([a-z_0-9]+)"/g)].map((m) => m[1]).slice(0, 46)
++const rustIds = [...inputRs.slice(inputRs.indexOf('ITEM_IDS: [&str; 44]')).matchAll(/"([a-z_0-9]+)"/g)].map((m) => m[1]).slice(0, 44)
+ 
+-test('the 46 item ids are the same in menu.rs, the popup\'s list in Rust, the handler arms and the menus\' model', () => {
+-  assert.equal(rustIds.length, 46)
++test('the 44 item ids are the same in menu.rs, the popup\'s list in Rust, the handler arms and the menus\' model', () => {
++  assert.equal(rustIds.length, 44)
+   // The containers are submenus; the item IDs themselves must match.
+   assert.deepEqual([...new Set(menuIds)].sort(), [...rustIds].sort())
+   assert.deepEqual([...TRAY_ITEM_IDS].sort(), [...rustIds].sort())
+diff --git a/src/renderer/composables/useRouter.js b/src/renderer/composables/useRouter.js
+index 517e971..62231f2 100644
+--- a/src/renderer/composables/useRouter.js
++++ b/src/renderer/composables/useRouter.js
+@@ -31,7 +31,6 @@ export const ROUTES = {
+   DEV_TESTS: 'dev-tests', // 测试工具 of the developers: the error dialog, a host that is away, the telemetry check
+   DEV_HUB: 'dev-hub', // 开发者 of a narrow window: the pages as one list
+   CAT_DEVELOPER: 'cat-developer',
+-  ANNOUNCEMENTS: 'announcements', // 公告: every announcement, opened from the bell of the caption bar
+   CAT_STREAM: 'cat-stream',
+   CAT_INPUT: 'cat-input',
+   CAT_AUDIO: 'cat-audio',
+@@ -132,7 +131,6 @@ export const PAGES = {
+   [ROUTES.DEV_TESTS]: { rail: 'developer' },
+   [ROUTES.DEVELOPER]: { rail: 'developer' },
+   [ROUTES.DEV_HUB]: { rail: 'developer', list: false },
+-  [ROUTES.ANNOUNCEMENTS]: { rail: 'overview', list: false, push: true },
+   [ROUTES.STREAM_HUB]: { rail: 'stream', list: false }, // after the pages of its rail: the first page of 串流 stays 客户端
+ }
+ // 开发者 sits above 面板设置 and 帮助与关于, the bottom group, so the rail above it is the same with developer mode off (the shell leaves the item out then)
 diff --git a/src/renderer/composables/useTools.js b/src/renderer/composables/useTools.js
-index b387ad1..7bb2ba6 100644
+index b387ad1..a0b7f9b 100644
 --- a/src/renderer/composables/useTools.js
 +++ b/src/renderer/composables/useTools.js
-@@ -330,10 +330,14 @@ export function useTools() {
+@@ -248,6 +248,11 @@ export function useTools() {
+       }
+       return null
+     } catch (error) {
++      if (String(error).includes('ETERNAL_RELEASES_PRIVATE_OR_UNAVAILABLE')) {
++        const { openExternalUrl } = await import('../tauri-adapter.js')
++        await openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases')
++        return null
++      }
+       console.error('检查更新失败:', error)
+       failed = true
+       const text = updateCheckFailureText(error, t.value.toolActions)
+@@ -330,10 +335,14 @@ export function useTools() {
        const status = await controllerMeta.getStatus()
  
        if (status.installed) {
@@ -775,7 +2566,7 @@ index b387ad1..7bb2ba6 100644
          } catch (err) {
            console.error('[ControllerMeta] launch failed:', err)
            ElMessage.error(String(err).includes('ControllerMeta 未安装')
-@@ -341,8 +345,7 @@ export function useTools() {
+@@ -341,8 +350,7 @@ export function useTools() {
            return
          }
  
@@ -785,7 +2576,7 @@ index b387ad1..7bb2ba6 100644
            try {
              const release = await controllerMeta.checkRelease()
              if (release?.download_url && status.version && compareVersion(release.version, status.version) > 0) {
-@@ -368,11 +371,13 @@ export function useTools() {
+@@ -368,11 +376,13 @@ export function useTools() {
                    }
                  },
                })
@@ -854,11 +2645,141 @@ index 939156c..ad59e06 100644
    }
    const clearCdk = async () => {
      busy.value = true
+diff --git a/src/renderer/config/sponsors.test.js b/src/renderer/config/sponsors.test.js
+index cb0ef74..b01303f 100644
+--- a/src/renderer/config/sponsors.test.js
++++ b/src/renderer/config/sponsors.test.js
+@@ -18,7 +18,7 @@ test('the tray menu opens the sponsor pages of this list, in the same order, and
+   assert.deepEqual(SUPPORT_ROW.sponsors.map((id) => ITEMS[id].label), SPONSORS.map((s) => s.label))
+   for (const s of SPONSORS.filter((entry) => entry.id !== 'wechat')) assert.match(rust, new RegExp(`"sponsor_${s.id}" => utils::open_url_in_browser\\("${s.url.replace(/[.\/]/g, '\\$&')}"\\)`), s.id)
+   assert.equal(rust.match(/const BILIBILI_URL: &str = "([^"]+)"/)?.[1], BILIBILI.url)
+-  assert.match(rust, /STAR_URL: &str = "https:\/\/github\.com\/AlkaidLab\/foundation-sunshine"/)
++  assert.doesNotMatch(rust, /STAR_URL|"star_github" =>/)
+   assert.match(rust, /"https:\/\/www\.alkaidlab\.cn\/"[\s\S]*"https:\/\/www\.alkaidlab\.com\/"/)
+   assert.match(rust, /"sponsor_wechat" => utils::open_url_in_browser\(sponsor_site_url\(&get_current_locale\(\)\)\)/)
+   const menu = readFileSync(new URL('../../../src-tauri/src/tray/menu.rs', import.meta.url), 'utf8')
 diff --git a/src/renderer/home/index.vue b/src/renderer/home/index.vue
-index c19a769..281cd24 100644
+index c19a769..b24f85d 100644
 --- a/src/renderer/home/index.vue
 +++ b/src/renderer/home/index.vue
-@@ -143,16 +143,12 @@ const t = computed(() => translations[currentLang.value])
+@@ -2,114 +2,10 @@
+ import { ref, onMounted, computed, watch } from 'vue'
+ import { translations } from './i18n.js'
+ 
+-const FOUNDATION_REPOSITORY = 'AlkaidLab/foundation-sunshine'
++const FOUNDATION_REPOSITORY = 'Wildlx3/sunshinev-modificado'
+ const GITHUB_RELEASES_URL = `https://github.com/${FOUNDATION_REPOSITORY}/releases/`
+ const GITHUB_LATEST_API_URL = `https://api.github.com/repos/${FOUNDATION_REPOSITORY}/releases/latest`
+-const GITHUB_RELEASES_API_URL = `https://api.github.com/repos/${FOUNDATION_REPOSITORY}/releases?per_page=30`
+-const CNB_RELEASES_URL = 'https://cnb.cool/AlkaidLab/foundation-sunshine-release/-/releases'
+-const METADATA_COM_URL = 'https://www.alkaidlab.com/release-metadata/foundation-sunshine.json'
+-const METADATA_CN_URL = 'https://www.alkaidlab.cn/release-metadata/foundation-sunshine.json'
+-
+-const decodePathSegment = (value) => {
+-  try {
+-    return decodeURIComponent(value)
+-  } catch {
+-    return null
+-  }
+-}
+-
+-const allowedReleaseAssetUrl = (value) => {
+-  if (typeof value !== 'string' || !value) return null
+-  try {
+-    const url = new URL(value)
+-    return url.protocol === 'https:' ? value : null
+-  } catch {
+-    return null
+-  }
+-}
+-
+-const allowedReleasePageUrl = (value, tag) => {
+-  if (typeof value !== 'string' || !value) return null
+-  try {
+-    const url = new URL(value)
+-    if (url.protocol !== 'https:' || url.hostname !== 'github.com' || url.username || url.password || url.search || url.hash) {
+-      return null
+-    }
+-    const segments = url.pathname.split('/').filter(Boolean).map(decodePathSegment)
+-    if (segments.length !== 5 || segments.some((segment) => segment === null)) return null
+-    if (segments[0] !== 'AlkaidLab' || segments[1] !== 'foundation-sunshine' || segments[2] !== 'releases' || segments[3] !== 'tag' || segments[4] !== tag) {
+-      return null
+-    }
+-    return value
+-  } catch {
+-    return null
+-  }
+-}
+-
+-const isInstallerAsset = (asset) => {
+-  const name = String(asset?.name || '')
+-  const type = asset?.type
+-  return (type === 'windows-x64-installer' || (!type && name.toLowerCase().includes('windowsinstaller')))
+-    && name.toLowerCase().endsWith('.exe')
+-}
+-
+-const fetchJson = async (url) => {
+-  const controller = new AbortController()
+-  const timeout = window.setTimeout(() => controller.abort(), 5000)
+-  try {
+-    const response = await fetch(url, {
+-      headers: { Accept: 'application/json' },
+-      signal: controller.signal,
+-    })
+-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+-    return await response.json()
+-  } finally {
+-    window.clearTimeout(timeout)
+-  }
+-}
+-
+-const releasePageUrl = (version) =>
+-  `https://github.com/${FOUNDATION_REPOSITORY}/releases/tag/${encodeURIComponent(version)}`
+-
+-const metadataReleaseInfo = (release, language) => {
+-  const asset = release?.assets?.find(isInstallerAsset)
+-  if (!release?.version || !asset) return null
+-
+-  const urls = [asset.url, asset.fallbackUrl]
+-    .map(allowedReleaseAssetUrl)
+-    .filter(Boolean)
+-  const githubUrl = urls.find((url) => new URL(url).hostname === 'github.com') || null
+-  const cnbUrl = urls.find((url) => new URL(url).hostname === 'cnb.cool') || null
+-  const primaryUrl = urls[0] || null
+-  const preferredUrl = language === 'zh'
+-    ? (cnbUrl || primaryUrl)
+-    : (githubUrl || primaryUrl)
+-
+-  if (!preferredUrl) return null
+-  return {
+-    version: release.version,
+-    downloadUrl: preferredUrl,
+-    // 首页主按钮沿用当前语言的首选源，另一个按钮保留 metadata 提供的备用直链。
+-    mirrorUrl: urls.find((url) => url !== preferredUrl) || githubUrl || cnbUrl || CNB_RELEASES_URL,
+-    releaseUrl: releasePageUrl(release.version),
+-    body: release.releaseNotes || '',
+-  }
+-}
+-
+-const githubReleaseInfo = (release, language) => {
+-  const asset = release?.assets?.find(isInstallerAsset)
+-  const downloadUrl = allowedReleaseAssetUrl(asset?.browser_download_url)
+-  if (!release?.tag_name || !downloadUrl) return null
+-  return {
+-    version: release.tag_name,
+-    downloadUrl,
+-    mirrorUrl: language === 'zh' ? CNB_RELEASES_URL : GITHUB_RELEASES_URL,
+-    releaseUrl: allowedReleasePageUrl(release.html_url, release.tag_name) || releasePageUrl(release.tag_name),
+-    body: release.body || '',
+-  }
+-}
+-
+-// 语言状态管理
++const CNB_RELEASES_URL = GITHUB_RELEASES_URL
+ const getDefaultLang = () => {
+   const saved = localStorage.getItem('language')
+   if (saved === 'zh' || saved === 'en') return saved
+@@ -143,16 +39,12 @@ const t = computed(() => translations[currentLang.value])
  // 检查是否在 Electron 环境中
  const isElectron = ref(false)
  
@@ -876,10 +2797,23 @@ index c19a769..281cd24 100644
    error: null,
  })
  
-@@ -171,16 +167,7 @@ const checkLatestVersion = async () => {
-     let preRelease = null
- 
-     if (language === 'zh') {
+@@ -160,61 +52,16 @@ const versionInfo = ref({
+ let versionCheckSeq = 0
+ const checkLatestVersion = async () => {
+   const sequence = ++versionCheckSeq
+-  const language = currentLang.value
++  versionInfo.value.loading = true
++  versionInfo.value.error = null
+   try {
+-    versionInfo.value.loading = true
+-    versionInfo.value.error = null
+-    versionInfo.value.latest = null
+-    versionInfo.value.preRelease = null
+-
+-    let latest = null
+-    let preRelease = null
+-
+-    if (language === 'zh') {
 -      // 两个官方 metadata 入口并发请求，固定优先 .com。
 -      const results = await Promise.allSettled([
 -        fetchJson(METADATA_COM_URL),
@@ -890,11 +2824,51 @@ index c19a769..281cd24 100644
 -        : results[1].status === 'fulfilled'
 -          ? results[1].value
 -          : null
-+      const metadata = await fetchJson(METADATA_COM_URL).catch(() => fetchJson(METADATA_CN_URL))
-       latest = metadataReleaseInfo(metadata?.channels?.latest, language)
-       preRelease = metadataReleaseInfo(metadata?.channels?.['pre-latest'], language)
-     }
-@@ -230,18 +217,6 @@ onMounted(() => {
+-      latest = metadataReleaseInfo(metadata?.channels?.latest, language)
+-      preRelease = metadataReleaseInfo(metadata?.channels?.['pre-latest'], language)
+-    }
+-
+-    // 非中文环境直接使用 GitHub API；中文 metadata 不可用时也回退到 GitHub。
+-    if (!latest) {
+-      const [latestResult, releasesResult] = await Promise.allSettled([
+-        fetchJson(GITHUB_LATEST_API_URL),
+-        fetchJson(GITHUB_RELEASES_API_URL),
+-      ])
+-      if (latestResult.status === 'fulfilled') {
+-        latest = githubReleaseInfo(latestResult.value, language)
+-      }
+-      if (releasesResult.status === 'fulfilled' && Array.isArray(releasesResult.value)) {
+-        const release = releasesResult.value.find((item) => item?.prerelease && !item?.draft)
+-        preRelease = githubReleaseInfo(release, language)
+-      }
+-    }
+-
+-    if (!latest) throw new Error(currentLang.value === 'zh' ? '没有找到可用的 Windows Installer' : 'No Windows installer is available')
+-
+-    if (sequence !== versionCheckSeq) return
+-
+-    versionInfo.value.latest = latest
+-    versionInfo.value.preRelease = preRelease
+-    downloadLinks.value.latest = latest.downloadUrl
+-    downloadLinks.value.windows = latest.downloadUrl
+-    downloadLinks.value.mirror = latest.mirrorUrl
+-  } catch (error) {
+-    if (sequence !== versionCheckSeq) return
+-    console.error('版本检查失败:', error)
+-    downloadLinks.value.windows = GITHUB_RELEASES_URL
+-    downloadLinks.value.mirror = language === 'zh' ? CNB_RELEASES_URL : GITHUB_RELEASES_URL
+-    versionInfo.value.error = error instanceof Error ? error.message : String(error)
++    const response = await fetch(GITHUB_LATEST_API_URL, { signal: AbortSignal.timeout(10000) })
++    if (!response.ok) throw new Error('GitHub')
++    const release = await response.json()
++    if (release.draft !== false || release.prerelease !== false || !/^v?\d+\.\d+\.\d+$/.test(release.tag_name)) throw new Error('GitHub')
++    if (sequence === versionCheckSeq) versionInfo.value.latest = { version: release.tag_name }
++  } catch {
++    if (sequence === versionCheckSeq) versionInfo.value.error = 'GitHub Releases'
+   } finally {
+     if (sequence === versionCheckSeq) versionInfo.value.loading = false
+   }
+@@ -230,18 +77,6 @@ onMounted(() => {
      window.electronAPI.sendMessage('Hello from App.vue!')
    }
  
@@ -913,7 +2887,7 @@ index c19a769..281cd24 100644
  })
  
  // 下载链接
-@@ -253,7 +228,11 @@ const downloadLinks = ref({
+@@ -253,7 +88,11 @@ const downloadLinks = ref({
  })
  
  watch(currentLang, () => {
@@ -926,7 +2900,7 @@ index c19a769..281cd24 100644
  })
  
  // 客户端推荐
-@@ -343,8 +322,8 @@ const clients = computed(() => [
+@@ -343,8 +182,8 @@ const clients = computed(() => [
          <h2 class="section-title">{{ t.download.title }}</h2>
  
          <!-- 版本信息 -->
@@ -937,10 +2911,32 @@ index c19a769..281cd24 100644
              <span class="version-label">{{ t.download.latestVersion }}</span>
              <span class="version-number">{{ versionInfo.latest.version }}</span>
            </div>
-@@ -437,29 +416,6 @@ const clients = computed(() => [
-       <div class="container">
-         <h2 class="section-title">{{ t.stats.title }}</h2>
-         <p class="section-subtitle">{{ t.stats.subtitle }}</p>
+@@ -403,15 +242,7 @@ const clients = computed(() => [
+         </div>
+ 
+         <!-- 预发布版本提示 -->
+-        <div v-if="versionInfo.preRelease" class="prerelease-alert">
+-          <div class="alert-content">
+-            <h4>{{ t.download.prerelease }}</h4>
+-            <p>
+-              {{ t.download.prereleaseFound }} <strong>{{ versionInfo.preRelease.version }}</strong>
+-            </p>
+-            <a :href="versionInfo.preRelease.releaseUrl" class="btn btn-warning" target="_blank">{{ t.download.viewPrerelease }}</a>
+-          </div>
+-        </div>
++
+       </div>
+     </section>
+ 
+@@ -432,48 +263,7 @@ const clients = computed(() => [
+       </div>
+     </section>
+ 
+-    <!-- Star History -->
+-    <section id="stats" class="stats">
+-      <div class="container">
+-        <h2 class="section-title">{{ t.stats.title }}</h2>
+-        <p class="section-subtitle">{{ t.stats.subtitle }}</p>
 -        <div class="star-history-container">
 -          <div v-if="!starHistoryLoaded && !starHistoryError" class="loading-state">
 -            <div class="loading-spinner"></div>
@@ -964,9 +2960,24 @@ index c19a769..281cd24 100644
 -            loading="lazy"
 -          />
 -        </div>
-         <div class="stats-actions">
-           <a :href="`https://github.com/${FOUNDATION_REPOSITORY}`" class="btn btn-primary" target="_blank">
-             {{ t.stats.giveStar }}
+-        <div class="stats-actions">
+-          <a :href="`https://github.com/${FOUNDATION_REPOSITORY}`" class="btn btn-primary" target="_blank">
+-            {{ t.stats.giveStar }}
+-          </a>
+-          <a
+-            :href="`https://star-history.com/#${FOUNDATION_REPOSITORY}&Date`"
+-            class="btn btn-secondary"
+-            target="_blank"
+-          >
+-            {{ t.stats.viewStats }}
+-          </a>
+-        </div>
+-      </div>
+-    </section>
++
+ 
+     <!-- 文档链接 -->
+     <section id="docs" class="docs">
 diff --git a/src/renderer/toolbar/ToolbarApp.vue b/src/renderer/toolbar/ToolbarApp.vue
 index 7428454..4dfdb91 100644
 --- a/src/renderer/toolbar/ToolbarApp.vue

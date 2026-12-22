@@ -54,4 +54,10 @@ exclude(panel, 'src/renderer/toolbar/ToolbarApp.vue', 'assets.alkaidlab.com', 'f
 for file in ('src-tauri/src/controllermeta.rs', 'src-tauri/src/github_download.rs'):
     exclude(panel, file, 'ghproxy.com', 'ghfast.top', 'ghapi.hackhub.cn')
 exclude(panel, 'src/renderer/home/index.vue', 'api.star-history.com', 'checkLatestVersion()')
+exclude(ui, 'src/vue/MHomeDash.vue', '<MStarPrompt')
+exclude(ui, 'src/vue/MErrorHost.vue', '@click="openForm"', '@click="openStopForm"', '<MDialog v-model="formOpen"')
+exclude(ui, 'src/vue/MGuideChannel.vue', "value: 'prerelease'", '<MGuideUpdate ')
+exclude(panel, 'src/renderer/components/SidebarMenu.vue', '<MFeedbackButton', '<MAnnouncement', '<DevReportHost')
+exclude(panel, 'src/renderer/components/ControlPanelPage.vue', '<MSourceList', 'betaChannel')
+exclude(host, 'src_assets/common/assets/web/composables/useVersion.js', 'AlkaidLab/foundation-sunshine')
 print('Controles de privacidad verificados')

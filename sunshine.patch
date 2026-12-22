@@ -316,6 +316,35 @@ index e682d54..2a4330f 100644
    }
  
    void
+diff --git a/src_assets/common/assets/web/components/common/HelpPromos.vue b/src_assets/common/assets/web/components/common/HelpPromos.vue
+index 983db9d..722583c 100644
+--- a/src_assets/common/assets/web/components/common/HelpPromos.vue
++++ b/src_assets/common/assets/web/components/common/HelpPromos.vue
+@@ -2,13 +2,11 @@
+ import { inject, ref } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { MPromo } from 'foundation-ui/vue'
+-import SponsorSheet from './SponsorSheet.vue'
+ import ResourceSheet from './ResourceSheet.vue'
+ 
+-// Download clients, sponsors and the resource links as promotional cards (end of the help pages).
++// Download clients and the resource links as promotional cards (end of the help pages).
+ const { t } = useI18n()
+ const shell = inject('webShell', null)
+-const sponsors = ref(false)
+ const links = ref(false)
+ const toDownloads = () => (shell?.nav ? shell.nav.go('downloads') : (window.location.href = '/downloads'))
+ </script>
+@@ -16,9 +14,7 @@ const toDownloads = () => (shell?.nav ? shell.nav.go('downloads') : (window.loca
+ <template>
+   <div class="m-promos">
+     <MPromo icon="download" :title="t('resource_card.client_downloads')" @click="toDownloads" />
+-    <MPromo icon="favorite" :title="t('home.sponsor_title')" @click="sponsors = true" />
+     <MPromo icon="groups" :title="t('home.links_title')" :text="t('home.promo_links')" @click="links = true" />
+-    <SponsorSheet v-model="sponsors" />
+     <ResourceSheet v-model="links" />
+   </div>
+ </template>
 diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
 index dd788fe..f70c431 100644
 --- a/src_assets/common/assets/web/components/common/VersionCard.vue
@@ -328,6 +357,38 @@ index dd788fe..f70c431 100644
        <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
        <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
      </template>
+diff --git a/src_assets/common/assets/web/components/layout/ShellUtils.vue b/src_assets/common/assets/web/components/layout/ShellUtils.vue
+index ba4fcd0..f436bf1 100644
+--- a/src_assets/common/assets/web/components/layout/ShellUtils.vue
++++ b/src_assets/common/assets/web/components/layout/ShellUtils.vue
+@@ -1,9 +1,8 @@
+ <script setup>
+ import { computed, inject, onMounted, ref, useId } from 'vue'
+ import { useI18n } from 'vue-i18n'
+-import { MIcon, MIconButton, MSheet, MSponsorButton, aboutTexts, appearanceTexts, useAppearance } from 'foundation-ui/vue'
++import { MIcon, MIconButton, MSheet, aboutTexts, appearanceTexts, useAppearance } from 'foundation-ui/vue'
+ import { hasOpened, lazyPane } from '../../utils/lazyPane.js'
+-import { SPONSORS, sponsorUrl } from '../../config/sponsors.js'
+ import '../../config/settingsData/index.js'
+ import { labelOf } from 'foundation-ui/settings/index.js'
+ import { loadAutoTheme, setStoredTheme, setTheme } from '../../utils/theme.js'
+@@ -22,8 +21,6 @@ const showAppearance = hasOpened(personalise)
+ const MAppearance = lazyPane(() => import('foundation-ui/vue/MAppearance.vue'))
+ const zh = () => locale.value && String(locale.value).startsWith('zh')
+ const appearance = useAppearance()
+-const supportSections = () => [{ title: zh() ? '赞助' : 'Sponsor', items: SPONSORS.map((x) => ({ id: x.id, icon: 'favorite', title: x.label, url: sponsorUrl(x, zh() ? 'zh' : 'en') })) }, { items: [{ id: 'star', icon: 'star', title: zh() ? '在 GitHub 点 Star' : 'Star on GitHub', url: 'https://github.com/AlkaidLab/foundation-sunshine' }, { id: 'qq', icon: 'groups', title: zh() ? 'QQ 交流群' : 'QQ group', url: 'https://qm.qq.com/q/AfMQoyKrkc' }] }]
+-const openLink = (it) => window.open(it.url, '_blank', 'noopener,noreferrer')
+ const theme = ref('auto')
+ const THEMES = [{ id: 'light', icon: 'light_mode', label: 'navbar.theme_light' }, { id: 'dark', icon: 'dark_mode', label: 'navbar.theme_dark' }, { id: 'auto', icon: 'contrast', label: 'navbar.theme_auto' }]
+ const corners = props.placement === 'rail' ? { 'anchor-corner': 'start-end', 'menu-corner': 'end-start' } : { 'anchor-corner': 'end-end', 'menu-corner': 'start-end' }
+@@ -53,7 +50,6 @@ const current = () => THEMES.find((x) => x.id === theme.value) || THEMES[2]
+   <div class="m-web-utils" :class="`m-web-utils--${placement}`">
+     <span v-if="placement === 'rail'" class="m-web-utils__cell"><MIconButton icon="palette" :label="appearanceTitle" :current="shell?.nav?.current.value === 'appearance'" @click="go('appearance')" /></span>
+     <span v-if="placement === 'rail'" class="m-web-utils__cell"><MIconButton icon="info" :label="aboutTitle" :current="shell?.nav?.current.value === 'about'" @click="go('about')" /></span>
+-    <span v-if="placement === 'rail'" class="m-web-utils__cell"><MSponsorButton :label="zh() ? '支持开发者' : 'Support the developers'" :title="zh() ? '支持开发者' : 'Support the developers'" :sections="supportSections()" :close-label="t('_common.close')" @open="openLink" /></span>
+     <span v-if="placement === 'rail'" class="m-web-utils__cell">
+       <MIconButton :id="themeAnchor" :icon="current().icon" :label="`${themeTitle} (${t(current().label)})`" aria-haspopup="menu" @click="themeMenu.open = !themeMenu.open" />
+       <md-menu ref="themeMenu" :anchor="themeAnchor" positioning="fixed" v-bind="corners">
 diff --git a/src_assets/common/assets/web/composables/useConfig.js b/src_assets/common/assets/web/composables/useConfig.js
 index 027cde8..8da81e6 100644
 --- a/src_assets/common/assets/web/composables/useConfig.js
@@ -1115,11 +1176,14 @@ index 52ebcfb..61061a6 100644
    }
  })
 diff --git a/src_assets/common/assets/web/views/About.vue b/src_assets/common/assets/web/views/About.vue
-index 9a8fb25..13237af 100644
+index 9a8fb25..7b6883c 100644
 --- a/src_assets/common/assets/web/views/About.vue
 +++ b/src_assets/common/assets/web/views/About.vue
-@@ -8,18 +8,11 @@
-       :sponsors="SPONSORS"
+@@ -5,21 +5,13 @@
+       :build="build"
+       :channel="update.channel.value"
+       :update="{ state: update.state.value, version: update.nextVersion.value || '', checkedAt: update.checkedAt.value }"
+-      :sponsors="SPONSORS"
        :locale="String(locale)"
        :on-refresh="refreshAnnouncements"
 -      :consent="telemetry ? telemetry.consent.value : ''"
@@ -1138,7 +1202,7 @@ index 9a8fb25..13237af 100644
      </MAbout>
      <VersionCard
        v-model="sheet"
-@@ -39,7 +32,6 @@
+@@ -39,12 +31,10 @@
  </template>
  
  <script setup>
@@ -1146,7 +1210,12 @@ index 9a8fb25..13237af 100644
  import { computed, inject, onMounted, ref } from 'vue'
  import { useI18n } from 'vue-i18n'
  import { MAbout, MGroup, MItem, MSection, aboutTexts, useNotify, doctorTexts, MFeedbackCard } from 'foundation-ui/vue'
-@@ -55,16 +47,14 @@ import { apiJson } from '../utils/apiFetch.js'
+ import VersionCard from '../components/common/VersionCard.vue'
+-import { SPONSORS } from '../config/sponsors.js'
+ import { hostData } from '../composables/hostData.js'
+ import { openExternalUrl } from '../utils/helpers.js'
+ import { useUpdateStatus } from '../composables/useUpdateStatus.js'
+@@ -55,16 +45,14 @@ import { apiJson } from '../utils/apiFetch.js'
  const { locale } = useI18n()
  const update = useUpdateStatus()
  const refreshAnnouncements = inject('announcementsRefresh', null)
@@ -1164,7 +1233,7 @@ index 9a8fb25..13237af 100644
  onMounted(async () => {
    try { hostVersion.value = (await hostData.refresh('config'))?.version || '' } catch { /* the page shows no version */ }
    try { const v = await apiJson('/api/version'); build.value = v && typeof v === 'object' && v.commit ? v : null } catch { build.value = null }
-@@ -72,13 +62,7 @@ onMounted(async () => {
+@@ -72,13 +60,7 @@ onMounted(async () => {
  })
  async function onCheck() {
    await update.check()
@@ -1244,7 +1313,7 @@ index aa63e36..eb78dab 100644
  </script>
  
 diff --git a/src_assets/common/assets/web/views/Home.vue b/src_assets/common/assets/web/views/Home.vue
-index 76077ad..017e60a 100644
+index 76077ad..271cd97 100644
 --- a/src_assets/common/assets/web/views/Home.vue
 +++ b/src_assets/common/assets/web/views/Home.vue
 @@ -21,7 +21,6 @@
@@ -1267,7 +1336,15 @@ index 76077ad..017e60a 100644
      <ResourceSheet v-if="showLinks" v-model="linksSheet" />
  
      <ConfirmDialog :show="stopAsk" dialog-id="home-stop-session" :title="$t('home.stop_session')" title-icon="warning" tone="danger" :close-label="$t('_common.close')" @close="stopAsk = false">
-@@ -114,15 +111,10 @@ const T = computed(() => homeTexts(locale.value))
+@@ -84,7 +81,6 @@ import { useShellLive } from '../composables/useShellLive.js'
+ import { trackEvents } from '../config/telemetry.js'
+ import { hostData } from '../composables/hostData.js'
+ import { kept, SETTLE_CAP_MS } from '../composables/homeKept.js'
+-import { SPONSORS, sponsorUrl } from '../config/sponsors.js'
+ import { configureHomeActions, deviceIconFor } from '../utils/homeData.js'
+ import { openExternalUrl } from '../utils/helpers.js'
+ import { getImagePreviewUrl } from '../utils/imageUtils.js'
+@@ -114,15 +110,9 @@ const T = computed(() => homeTexts(locale.value))
  const platform = computed(() => hostConfig.value?.platform)
  // the platform variants of a text ($tp) need the platform wherever they are asked, also in a callback outside of rendering
  watch(platform, (value) => setPlatformHint(value), { immediate: true })
@@ -1275,7 +1352,7 @@ index 76077ad..017e60a 100644
  const lazySheet = (load) => lazyPane(load, { loading: () => null })
  const VersionCard = lazySheet(() => import('../components/common/VersionCard.vue'))
  const ResourceSheet = lazySheet(() => import('../components/common/ResourceSheet.vue'))
- const MSupportSheet = lazySheet(() => import('foundation-ui/vue/MSupportSheet.vue'))
+-const MSupportSheet = lazySheet(() => import('foundation-ui/vue/MSupportSheet.vue'))
 -const MAnnouncementSheet = lazySheet(() => import('foundation-ui/vue/MAnnouncementSheet.vue'))
 -const announceOpen = ref(false)
 -const showAnnouncements = hasOpened(announceOpen)
@@ -1283,7 +1360,7 @@ index 76077ad..017e60a 100644
  const WANT = new Set(['session', 'latency', 'bitrate', 'fps', 'hdr', 'mic', 'vdd', 'cpu', 'gpu', 'memory'])
  const live = useHostLive({ want: () => WANT, platform: () => platform.value, keep: true })
  const go = (id) => (webShell?.nav ? webShell.nav.go(id) : (window.location.href = id === 'home' ? '/' : `/${id}`))
-@@ -339,7 +331,6 @@ const catalogueInput = computed(() => {
+@@ -339,13 +329,12 @@ const catalogueInput = computed(() => {
      canOpenDesktop: canOpenBigScreen({ platform: platform.value, local: live.local.value, hostname: window.location.hostname }),
      recent: recentKeys.value, canRuntime: true, ds5Keys: shellLive.dualsenseKeys.value,
      pairQr: pairQr.view,
@@ -1291,7 +1368,14 @@ index 76077ad..017e60a 100644
    }
  })
  const catalogue = computed(() => configureHomeActions(buildCatalogue(catalogueInput.value, T.value).data, live.local.value === true))
-@@ -373,12 +364,11 @@ let capTimer = 0
+ const allDetails = computed(() => ({ ...model.value.details, ...buildCatalogueDetails(catalogueInput.value, T.value) }))
+ const isNew = computed(() => guide.visible.value)
+-const cards = computed(() => buildCards(model.value, { texts: T.value, catalogue: catalogue.value, guide: guideCardData(T.value, guide.steps.value, guide.visible.value), download: downloadCardData(T.value, { locale: locale.value, assetsOf: releases.assetsOf, versionOf: releases.versionOf, qr: (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules }), sponsor: sponsorCardData(T.value, SPONSORS), journey: journey.data.value, sysinfo: nics.info.value, temps: null }))
++const cards = computed(() => buildCards(model.value, { texts: T.value, catalogue: catalogue.value, guide: guideCardData(T.value, guide.steps.value, guide.visible.value), download: downloadCardData(T.value, { locale: locale.value, assetsOf: releases.assetsOf, versionOf: releases.versionOf, qr: (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules }), journey: journey.data.value, sysinfo: nics.info.value, temps: null }))
+ // the system information of the host (the network adapters, the CPU, the GPU, the system): a host without the API leaves those tiles out
+ const sysJson = async (path) => { const r = await apiFetch(path); if (!r.ok) throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status }); return r.json() }
+ // the overview layout is kept on the host, so the control panel of the same host draws the same cards, order and sizes (foundation-ui hostLayout.js)
+@@ -373,12 +362,11 @@ let capTimer = 0
  onBeforeUnmount(() => clearTimeout(capTimer))
  const known = computed(() => Object.values(reads).every(Boolean) && live.local.value !== null && !!shellLive.clients.value)
  const pending = computed(() => !(capped.value || (known.value && (!rawSession.value || startReady.value) && coverKnown(catalogue.value['last-session']?.cover || ''))))
@@ -1305,7 +1389,7 @@ index 76077ad..017e60a 100644
      case 'hero': onHero(); break
      case 'restart-host': restartAsk.value = true; break
      case 'stop-sessions': askToStop(); break
-@@ -386,7 +376,6 @@ function onAction(a) {
+@@ -386,7 +374,6 @@ function onAction(a) {
      case 'table-action': pairClient(); break
      case 'pair-pin': pairPin(a.value?.pin); break
      case 'pair-qr': go('pin'); if (webShell) webShell.pending.value = 'pair-qr'; break
@@ -1313,7 +1397,7 @@ index 76077ad..017e60a 100644
      case 'address-save': saveSetting({ key: 'external_endpoints', value: a.value?.value ?? '' }).then(() => saveSetting({ key: 'external_ip', value: '' })).then(() => reach.refresh(true)).catch(() => {}); break
      case 'reach-check': reach.refresh(true); break
      case 'pin-open': webShell?.openSetting?.(a.value?.key); break
-@@ -408,7 +397,6 @@ function onAction(a) {
+@@ -408,7 +395,6 @@ function onAction(a) {
      case 'runtime-bitrate': runtimeBitrate(a.value); break
      case 'runtime-host-audio': setHostAudio(a.value); break
      case 'ds5-tune': ds5Tune(a.value); break
@@ -1321,7 +1405,7 @@ index 76077ad..017e60a 100644
      default: break
    }
  }
-@@ -427,7 +415,6 @@ onBeforeUnmount(() => pairQr.stop())
+@@ -427,7 +413,6 @@ onBeforeUnmount(() => pairQr.stop())
  const releases = useReleaseAssets()
  const journey = useJourneyHome({ storageKey: 'web-home', assetsOf: releases.assetsOf, versionOf: releases.versionOf, count: () => (shellLive.clients.value?.list ? shellLive.clients.value.list.length : null), latest: () => (shellLive.clients.value?.list?.length ? shellLive.clients.value.list[shellLive.clients.value.list.length - 1].name : ''), locale: () => locale.value, qr: (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules, pairQr: pairQr.view })
  // the star card: due after the first pairing or the first stream; while a stream runs the star of the client in use, otherwise the host and the sponsor entry; 以后再说 hides it until the next stream
@@ -1329,6 +1413,29 @@ index 76077ad..017e60a 100644
  // the PIN typed on the pairing card goes to the host like the pairing sheet sends it
  async function pairPin(pin) {
    if (!/^\d{4}$/.test(String(pin || ''))) return
+@@ -450,22 +435,8 @@ const onTableRow = (row) => go(row.tab === 'errors' || row.tab === 'sessions' ?
+ const onDetail = (id) => { if (id === 'hero') versionSheet.value = true }
+ 
+ // ---- Sheets, confirmations ----
+-const sponsorSheet = ref(false)
+ const linksSheet = ref(false)
+ const showLinks = hasOpened(linksSheet)
+-const showSponsors = hasOpened(sponsorSheet)
+-const supportSections = computed(() => [
+-  { title: t('home.dash.sponsor'), items: SPONSORS.map((x) => ({ id: x.id, icon: 'favorite', title: x.label, url: sponsorUrl(x, locale.value) })) },
+-  { items: [
+-    { id: 'star', icon: 'star', title: t('home.dash.star'), url: 'https://github.com/AlkaidLab/foundation-sunshine' },
+-    { id: 'qq', icon: 'groups', title: t('home.dash.qq'), url: 'https://qm.qq.com/q/AfMQoyKrkc' },
+-    { id: 'more', icon: 'public', title: t('home.dash.more_resources') },
+-  ] },
+-])
+-const onSupportOpen = (item) => {
+-  if (item.id === 'more') { sponsorSheet.value = false; linksSheet.value = true; return }
+-  window.open(item.url, '_blank', 'noopener,noreferrer')
+-}
+ const stopAsk = ref(false)
+ const restartAsk = ref(false)
+ const notice = ref(false)
 diff --git a/src_assets/common/assets/web/views/WebShell.vue b/src_assets/common/assets/web/views/WebShell.vue
 index 007e9f7..146dc56 100644
 --- a/src_assets/common/assets/web/views/WebShell.vue

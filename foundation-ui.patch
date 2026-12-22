@@ -41,7 +41,7 @@ index ce58b46..938185e 100644
    file_apps: D(3, 'apps.json'),
    credentials_file: D(3, 'sunshine_state.json', { risk: 'high' }),
 diff --git a/src/tray/trayModel.js b/src/tray/trayModel.js
-index ec75b1f..08e3b48 100644
+index ec75b1f..2d025a8 100644
 --- a/src/tray/trayModel.js
 +++ b/src/tray/trayModel.js
 @@ -17,8 +17,8 @@ export const TRAY_ITEM_IDS = Object.freeze([
@@ -51,11 +51,11 @@ index ec75b1f..08e3b48 100644
 -  'check_update', 'about', 'feedback', 'star_project', 'visit_project_sunshine', 'visit_project_moonlight',
 -  'visit_site', 'visit_bilibili', 'star_github', 'sponsor_qiin', 'sponsor_yundi339', 'sponsor_skyhua', 'sponsor_wechat', 'sponsor_github',
 +  'check_update', 'about', 'star_project', 'visit_project_sunshine', 'visit_project_moonlight',
-+  'visit_site', 'visit_bilibili', 'sponsor_qiin', 'sponsor_yundi339', 'sponsor_skyhua', 'sponsor_wechat', 'sponsor_github',
++  'visit_site', 'visit_bilibili',
    'restart', 'shutdown',
  ])
  export const TRAY_CONTAINER_IDS = Object.freeze(['interfaces', 'display', 'tools', 'settings', 'advanced', 'help', 'language'])
-@@ -57,14 +57,12 @@ export const ITEMS = Object.freeze({
+@@ -57,19 +57,12 @@ export const ITEMS = Object.freeze({
    clear_cache: { icon: 'cleaning_services', label: '清理缓存', short: '清缓存' },
    check_update: { icon: 'update', label: '检查更新', short: '更新' },
    about: { icon: 'info', label: '关于 Sunshine', short: '关于' },
@@ -67,19 +67,24 @@ index ec75b1f..08e3b48 100644
    visit_site: { icon: 'public', label: '官网', short: '官网' },
    visit_bilibili: { icon: 'play_circle', label: 'B 站', short: 'B 站' },
 -  star_github: { icon: 'star', label: '在 GitHub 点 Star', short: '点 Star' },
-   sponsor_qiin: { icon: 'favorite', label: 'qiin2333' },
-   sponsor_yundi339: { icon: 'favorite', label: 'Yundi339' },
-   sponsor_skyhua: { icon: 'favorite', label: 'skyhua0224' },
-@@ -78,7 +76,7 @@ export const ITEMS = Object.freeze({
+-  sponsor_qiin: { icon: 'favorite', label: 'qiin2333' },
+-  sponsor_yundi339: { icon: 'favorite', label: 'Yundi339' },
+-  sponsor_skyhua: { icon: 'favorite', label: 'skyhua0224' },
+-  sponsor_wechat: { icon: 'favorite', label: '微信赞赏 / WeChat' },
+-  sponsor_github: { icon: 'favorite', label: 'GitHub Sponsors' },
+   restart: { icon: 'restart_alt', label: '重启 Sunshine', short: '重启' },
+   shutdown: { icon: 'power_settings_new', label: '退出 Sunshine', short: '退出', danger: true },
+ })
+@@ -78,7 +71,7 @@ export const ITEMS = Object.freeze({
   * The support line, the last row of every 帮助 page: small chips in the card's neutral tone, quiet by design (no brand colour, badge, counter or motion; nothing opens by itself). `chips` run one id each;
   * 赞助 is not an id: it opens a chooser of sponsor options (`sponsors`, the same people in the same order as the sponsor lists of the products - a test compares them), including the official website.
   */
 -export const SUPPORT_ROW = Object.freeze({ chips: Object.freeze(['visit_site', 'visit_bilibili', 'star_github']), sponsors: Object.freeze(['sponsor_qiin', 'sponsor_yundi339', 'sponsor_skyhua', 'sponsor_wechat', 'sponsor_github']) })
-+export const SUPPORT_ROW = Object.freeze({ chips: Object.freeze(['visit_site', 'visit_bilibili']), sponsors: Object.freeze(['sponsor_qiin', 'sponsor_yundi339', 'sponsor_skyhua', 'sponsor_wechat', 'sponsor_github']) })
++export const SUPPORT_ROW = Object.freeze({ chips: Object.freeze(['visit_site', 'visit_bilibili']), sponsors: Object.freeze([]) })
  
  /** The pages the native submenus become (title, icon of the entry that opens it). */
  export const PAGES = Object.freeze({
-@@ -140,7 +138,6 @@ export const CELLS = Object.freeze({
+@@ -140,7 +133,6 @@ export const CELLS = Object.freeze({
    web_stream: { kind: 'action', when: 'dev' },
    debug_page: { kind: 'action', when: 'dev' },
    about: { kind: 'action' },
@@ -87,7 +92,7 @@ index ec75b1f..08e3b48 100644
    import_config: { kind: 'action' },
    export_config: { kind: 'action' },
    reset_config: { kind: 'action' },
-@@ -159,7 +156,7 @@ export const CELLS = Object.freeze({
+@@ -159,7 +151,7 @@ export const CELLS = Object.freeze({
  export const GROUPS = Object.freeze({
    language: { icon: 'language', ids: Object.freeze(['lang_zh', 'lang_en', 'lang_ja']), choice: true },
    config: { icon: 'folder_managed', ids: Object.freeze(['import_config', 'export_config', 'reset_config', 'clear_cache']) },
@@ -96,7 +101,7 @@ index ec75b1f..08e3b48 100644
  })
  
  const item = (id, extra = {}) => ({ t: 'item', id, ...extra })
-@@ -178,7 +175,7 @@ const languageRows = [item('lang_zh', { check: 'radio' }), item('lang_en', { che
+@@ -178,7 +170,7 @@ const languageRows = [item('lang_zh', { check: 'radio' }), item('lang_en', { che
  const advancedRows = [item('reset_config'), item('clear_cache')]
  const helpRows = (withUpdate) => [
    ...(withUpdate ? [item('check_update'), divider] : []),
@@ -106,7 +111,7 @@ index ec75b1f..08e3b48 100644
    divider, { t: 'support' },
  ]
 diff --git a/src/vue/MAbout.vue b/src/vue/MAbout.vue
-index 8c3ca1c..a9485a4 100644
+index 8c3ca1c..96ce24c 100644
 --- a/src/vue/MAbout.vue
 +++ b/src/vue/MAbout.vue
 @@ -23,7 +23,6 @@ import { announcementTexts } from './announcementTexts.js'
@@ -175,7 +180,15 @@ index 8c3ca1c..a9485a4 100644
        </MGroup>
        <p v-if="devNote" id="m-about-devnote" class="m-about__devnote" role="status">{{ devNote }}</p>
      </MSection>
-@@ -332,7 +330,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -300,7 +298,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+           </button>
+           <div class="m-about__person-actions">
+             <MButton variant="tonal" size="sm" :aria-label="`${T.follow} · ${person.login}`" @click="open(person.url)"><MGithubMark :size="16" />{{ T.follow }}</MButton>
+-            <MButton v-if="person.sponsor" variant="text" size="sm" icon="favorite" :aria-label="`${T.sponsorAfdian} · ${person.login}`" @click="open(person.sponsor)">{{ T.sponsor }}</MButton>
+           </div>
+         </li>
+       </ul>
+@@ -332,7 +329,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
      <!-- the plain notes of the first screen, again: the program is free, and how to support it (the product may link the second line to its update-source setting) -->
      <div class="m-about__notes" data-about-notes>
        <p data-note="free">{{ S.freeNotice }}</p>
@@ -183,7 +196,7 @@ index 8c3ca1c..a9485a4 100644
      </div>
  
      <MSection v-if="consent || errors" :title="E.consentSection">
-@@ -343,13 +340,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -343,13 +339,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
        <MPrivacyMore :errors="errors" :consent="consent" :locale="locale" :preview-loader="previewLoader" />
      </MSection>
  
@@ -244,6 +257,52 @@ index b1f20cd..1e963e6 100644
          </div>
          <figure v-if="installQr" class="m-conn__qr">
            <svg :viewBox="`0 0 ${installQr.size} ${installQr.size}`" shape-rendering="crispEdges" role="img" :aria-label="T.scanInstall"><rect :width="installQr.size" :height="installQr.size" fill="#fff" /><path :d="installQr.d" fill="#000" /></svg>
+diff --git a/src/vue/MCredits.vue b/src/vue/MCredits.vue
+index d400b64..b1a024b 100644
+--- a/src/vue/MCredits.vue
++++ b/src/vue/MCredits.vue
+@@ -62,7 +62,6 @@ const open = (url) => emit('open', url)
+               <span class="m-credits__login">{{ p.login }}<span v-if="p.founder" class="m-about__tag">{{ texts.founder }}</span></span>
+               <span class="m-credits__links">
+                 <button type="button" class="m-credits__link" @click="open(p.url)"><MGithubMark :size="14" />{{ texts.follow }}</button>
+-                <button v-if="p.sponsor" type="button" class="m-credits__link" @click="open(p.sponsor)"><MIcon name="favorite" />{{ texts.sponsorAfdian }}</button>
+               </span>
+             </li>
+           </ul>
+@@ -82,13 +81,6 @@ const open = (url) => emit('open', url)
+           </ul>
+         </section>
+ 
+-        <section class="m-credits__part" :aria-label="texts.creditsSponsors">
+-          <h3 class="m-credits__title">{{ texts.creditsSponsors }}</h3>
+-          <ul class="m-credits__names m-credits__names--big">
+-            <li v-for="s in SPONSORS" :key="s.login"><button type="button" class="m-credits__link" @click="open(resolveLink(s, locale))"><MIcon name="favorite" />{{ s.login }}</button></li>
+-          </ul>
+-        </section>
+-
+         <section class="m-credits__part" :aria-label="texts.creditsContributors">
+           <h3 class="m-credits__title">{{ texts.creditsContributors }}</h3>
+           <ul class="m-credits__names">
+diff --git a/src/vue/MDashCardView.vue b/src/vue/MDashCardView.vue
+index 665a2b0..b4738b1 100644
+--- a/src/vue/MDashCardView.vue
++++ b/src/vue/MDashCardView.vue
+@@ -11,7 +11,6 @@ import MDashApps from './MDashApps.vue'
+ import MDashGuide from './MDashGuide.vue'
+ import MDashDownload from './MDashDownload.vue'
+ import MDashJourney from './MDashJourney.vue'
+-import MDashSponsor from './MDashSponsor.vue'
+ import MDashWidget from './MDashWidget.vue'
+ import MDashComponent from './MDashComponent.vue'
+ import MDashSmall from './MDashSmall.vue'
+@@ -68,7 +67,6 @@ const small = () => { if (generic('s')) { const v = smallOf(props.card, props.te
+   <MDashGuide v-bind="rootAttrs" v-else-if="card.kind === 'guide'" :steps="card.data.steps" :texts="card.data.texts" @go="(s) => act('guide-go', s)" @skip="(id) => act('guide-skip', id)" />
+   <MDashJourney v-else-if="card.kind === 'journey'" v-bind="{ ...card.data, ...rootAttrs }" :live="!preview" @act="(t, v) => act(t, v)" />
+   <MDashDownload v-else-if="card.kind === 'download'" v-bind="{ ...card.data, ...rootAttrs }" :size="card.size || 'm'" @open-url="(u) => act('open-url', u)" @open="act('open', 'downloads')" />
+-  <MDashSponsor v-bind="rootAttrs" v-else-if="card.kind === 'sponsor'" :size="card.size || 'l'" :texts="card.data.texts" :targets="card.data.targets" @open="(w) => act('sponsor', w)" />
+   <MDashComponent v-bind="rootAttrs" v-else-if="card.kind === 'component'" :id="card.data.id" />
+   <MDashWidget v-bind="rootAttrs" v-else-if="card.kind === 'widget'" :data="card.data" :size="card.size || 's'" :texts="texts" :card-id="card.id" :chevron="more()" :live="!preview" @act="act" />
+   <section v-bind="rootAttrs" v-else class="m-dcard m-dempty"><span>{{ card.title }}</span></section>
 diff --git a/src/vue/MDeveloper.vue b/src/vue/MDeveloper.vue
 index 90ef3f9..daf6dd9 100644
 --- a/src/vue/MDeveloper.vue
@@ -429,6 +488,41 @@ index 27ebcd8..70f73a4 100644
      </Transition>
      <!-- the smart arrangement is the default and has no label; only a manual one says so, with the way back -->
      <div v-if="dockOn" class="m-dock" :class="{ 'm-dock--full': !dockSquares }">
+diff --git a/src/vue/MPixelFriends.vue b/src/vue/MPixelFriends.vue
+index 544aac9..29e8801 100644
+--- a/src/vue/MPixelFriends.vue
++++ b/src/vue/MPixelFriends.vue
+@@ -130,7 +130,6 @@ const current = computed(() => walkers[picked.value] || null)
+           <MIconButton class="m-friend-card__close" icon="close" :label="texts.friendClose" @click="close" />
+           <div class="m-friend-card__actions">
+             <MButton variant="tonal" size="sm" @click="open(current.url)"><MGithubMark :size="16" />{{ texts.follow }}</MButton>
+-            <MButton v-if="current.sponsor" variant="text" size="sm" icon="favorite" @click="open(current.sponsor)">{{ texts.sponsorAfdian }}</MButton>
+           </div>
+         </div>
+       </Transition>
+diff --git a/src/vue/MTrayRow.vue b/src/vue/MTrayRow.vue
+index 7301065..80b3cf0 100644
+--- a/src/vue/MTrayRow.vue
++++ b/src/vue/MTrayRow.vue
+@@ -24,7 +24,6 @@ const enabled = (id) => isEnabled(id, props.state)
+ const checked = (id) => isChecked(id, props.state)
+ const act = (id) => { if (enabled(id)) emit('act', id) }
+ // the support line (last row of 帮助): chips run one id each, 赞助 opens the chooser of the three developers in place
+-const sponsorOpen = ref(false)
+ const CHIP_TEXT = { visit_site: 'site', visit_bilibili: 'bilibili', star_github: 'star' }
+ const chipText = (id) => t.value.support[CHIP_TEXT[id]]
+ const tone = computed(() => (s.value.connection !== 'connected' ? 'err' : s.value.host === 'streaming' ? 'ok' : 'idle'))
+@@ -155,10 +154,6 @@ const stripIcon = computed(() => (tone.value === 'err' ? 'error' : s.value.host
+   <div v-else-if="row.t === 'support'" class="m-tray__support" role="group" :aria-label="t.support.label">
+     <div class="m-tray__supchips">
+       <button v-for="id in SUPPORT_ROW.chips" :key="id" class="m-tray__supchip" type="button" :data-id="id" :aria-label="labelOf(id)" @click="act(id)"><MIcon :name="iconOf(id)" />{{ chipText(id) }}</button>
+-      <button class="m-tray__supchip" :class="{ 'is-open': sponsorOpen }" type="button" data-id="sponsor" aria-haspopup="true" :aria-expanded="sponsorOpen" @click="sponsorOpen = !sponsorOpen"><MIcon name="favorite" />{{ t.support.sponsor }}</button>
+-    </div>
+-    <div v-if="sponsorOpen" class="m-tray__supchips m-tray__supchips--sponsors" role="group" :aria-label="t.support.sponsors">
+-      <button v-for="id in SUPPORT_ROW.sponsors" :key="id" class="m-tray__supchip" type="button" :data-id="id" @click="act(id)">{{ labelOf(id) }}</button>
+     </div>
+   </div>
+ 
 diff --git a/src/vue/homeCards.js b/src/vue/homeCards.js
 index 45bfeb0..5d2ac05 100644
 --- a/src/vue/homeCards.js
@@ -509,6 +603,34 @@ index d2dcd78..8af4f86 100644
  export const AFTER_STREAM_MS = 30 * 60 * 1000
  /**
   * The four places that serve the people who use the host and the community, in this order: 添加应用, 下载客户端, 社区, 文档. In idle, update and after they come last, after every named tile,
+diff --git a/src/vue/tiles/TileInfoB3.vue b/src/vue/tiles/TileInfoB3.vue
+index 4678d1d..2624f8f 100644
+--- a/src/vue/tiles/TileInfoB3.vue
++++ b/src/vue/tiles/TileInfoB3.vue
+@@ -1,5 +1,5 @@
+ <script>
+-export const tileIds = ['announcements', 'errors', 'logs', 'update', 'tip', 'sponsor', 'vivi']
++export const tileIds = ['announcements', 'errors', 'logs', 'update', 'tip', 'vivi']
+ </script>
+ 
+ <script setup>
+@@ -129,16 +129,6 @@ const part = hour < 5 ? 'night' : hour < 11 ? 'morning' : hour < 18 ? 'day' : 'e
+     <p class="m-b3s__tip"><span>{{ d.text }}</span></p>
+   </section>
+ 
+-  <!-- 赞助 -->
+-  <section v-else-if="id === 'sponsor'" class="m-tile m-cal m-calq m-b3s" data-size="strip" data-accent="tertiary">
+-    <span class="m-calq__title"><MIcon name="favorite" /><span>{{ d.texts?.title || card.title }}</span></span>
+-    <div class="m-b3s__row">
+-      <button v-for="t in targets" :key="t.id" type="button" @click="act('sponsor', t.id)"><i><MIcon name="favorite" /></i>{{ t.label }}</button>
+-      <button v-if="!targets.length" type="button" @click="act('sponsor', 'sponsor')"><i><MIcon name="favorite" /></i>{{ d.texts?.sponsor }}</button>
+-      <button type="button" @click="act('sponsor', 'star')"><i><MIcon name="star" /></i>{{ d.texts?.star }}</button>
+-    </div>
+-  </section>
+-
+   <!-- vivi -->
+   <section v-else class="m-tile m-cal m-b3vi" :class="`is-${part}`" data-size="s" data-accent="secondary">
+     <p class="m-b3vi__hi">{{ d.text }}</p>
 diff --git a/src/vue/useAnnouncements.js b/src/vue/useAnnouncements.js
 index f1f99f2..7243c90 100644
 --- a/src/vue/useAnnouncements.js

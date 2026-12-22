@@ -20,6 +20,40 @@ index ce58b46..217a771 100644
    // 配置文件
    file_apps: D(3, 'apps.json'),
    credentials_file: D(3, 'sunshine_state.json', { risk: 'high' }),
+diff --git a/src/vue/MConnectPanel.vue b/src/vue/MConnectPanel.vue
+index b1f20cd..1e963e6 100644
+--- a/src/vue/MConnectPanel.vue
++++ b/src/vue/MConnectPanel.vue
+@@ -1,5 +1,6 @@
+ <script setup>
+ import { computed, onBeforeUnmount, ref, watch } from 'vue'
++import { useReleaseAssets } from './useReleaseAssets.js'
+ import MIcon from './MIcon.vue'
+ import MProgress from './MProgress.vue'
+ import MPinEntry from './MPinEntry.vue'
+@@ -45,6 +46,13 @@ const sendPin = (pin) => { emit('pair-pin', { pin, name: deviceName.value.trim()
+ const rec = computed(() => recommendForOs(os.value))
+ const rows = computed(() => (props.assetsOf ? releaseRows(props.assetsOf(rec.value.client), assetOsOf(rec.value.target), props.locale) : []))
+ const version = computed(() => (props.versionOf ? props.versionOf(rec.value.client) : ''))
++const releases = useReleaseAssets()
++const fetchingFiles = ref(false)
++const requestFiles = async () => {
++  if (fetchingFiles.value) return
++  fetchingFiles.value = true
++  try { await releases.load(rec.value.client.product) } finally { fetchingFiles.value = false }
++}
+ const hasProduct = computed(() => !!rec.value.client.product)
+ const pageUrl = computed(() => clientUrl(rec.value.client, props.locale))
+ // a phone or a tablet installs from the code: the CNB link of the file where there is one (the fast one in China), else the store or project page
+@@ -83,7 +91,7 @@ const clock = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}`
+             <button type="button" class="m-conn__link" @click="emit('open-url', rec.client.links.project)"><MIcon name="code" />{{ T.github }}</button>
+             <button type="button" class="m-conn__link" @click="emit('open-url', rec.client.links.releases)"><MIcon name="history" />{{ T.releasesPage }}</button>
+           </div>
+-          <p v-if="hasProduct && !rows.length" class="m-conn__by">{{ T.loadingFiles }}</p>
++          <button v-if="hasProduct && assetsOf && !rows.length" type="button" class="m-conn__link" :disabled="fetchingFiles" @click="requestFiles">{{ fetchingFiles ? T.loadingFiles : T.allFiles }}</button>
+         </div>
+         <figure v-if="installQr" class="m-conn__qr">
+           <svg :viewBox="`0 0 ${installQr.size} ${installQr.size}`" shape-rendering="crispEdges" role="img" :aria-label="T.scanInstall"><rect :width="installQr.size" :height="installQr.size" fill="#fff" /><path :d="installQr.d" fill="#000" /></svg>
 diff --git a/src/vue/MGuideFlow.vue b/src/vue/MGuideFlow.vue
 index 01f06af..1efe0f7 100644
 --- a/src/vue/MGuideFlow.vue
@@ -46,6 +80,44 @@ index f1f99f2..7243c90 100644
    raw.value = items.value
    shown.value = loadShown(); acked.value = loadAcked(); hidden.value = loadHidden(); revisions.value = loadRevisions()
    dismissed.value = loadDismissed()
+diff --git a/src/vue/useReleaseAssets.js b/src/vue/useReleaseAssets.js
+index 8cf5a1a..92cf83c 100644
+--- a/src/vue/useReleaseAssets.js
++++ b/src/vue/useReleaseAssets.js
+@@ -10,18 +10,23 @@ const fetchRelease = async (url) => { const r = await fetch(url, { cache: 'no-st
+  */
+ function create(fetchJson) {
+   const state = reactive({})
+-  const pending = new Set()
+-  async function load(product) {
+-    if (!product || state[product] !== undefined || pending.has(product)) return
+-    pending.add(product)
+-    try {
+-      const d = await fetchJson(releaseUrlOf(product))
+-      const ch = d?.channels?.latest
+-      state[product] = ch && ch.prerelease !== true && Array.isArray(ch.assets) ? { version: ch.version || '', assets: ch.assets } : { version: '', assets: [] }
+-    } catch { state[product] = { version: '', assets: [] } } finally { pending.delete(product) }
++  // Reading a card is local. Only an explicit request loads a release.
++  const pending = new Map()
++  function load(product) {
++    if (!product || state[product] !== undefined) return Promise.resolve()
++    if (pending.has(product)) return pending.get(product)
++    const task = Promise.resolve().then(() => fetchJson(releaseUrlOf(product))).then((doc) => {
++      const ch = doc?.channels?.latest
++      if (ch && ch.prerelease !== true && Array.isArray(ch.assets)) {
++        state[product] = { version: ch.version || '', assets: ch.assets }
++      }
++    }).catch(() => { /* keep the direct link and allow a manual retry */ })
++      .finally(() => pending.delete(product))
++    pending.set(product, task)
++    return task
+   }
+   const productOf = (client) => RELEASE_PRODUCT[client?.id] || ''
+-  const assetsOf = (client) => { const p = productOf(client); if (p) void load(p); return (p && state[p]?.assets) || [] }
++  const assetsOf = (client) => { const p = productOf(client); return (p && state[p]?.assets) || [] }
+   const versionOf = (client) => { const p = productOf(client); return (p && state[p]?.version) || '' }
+   return { assetsOf, versionOf, load }
+ }
 diff --git a/src/vue/useTelemetryConsent.js b/src/vue/useTelemetryConsent.js
 index 5fba5d2..28a5441 100644
 --- a/src/vue/useTelemetryConsent.js

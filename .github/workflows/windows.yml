@@ -76,7 +76,7 @@ jobs:
           cd ../foundation-panel
           npm ci --no-audit --no-fund
           git apply --directory=node_modules/foundation-ui "$RUNNER_TEMP/sunshine-patches/foundation-ui.patch"
-          for file in src/vue/{useAnnouncements.js,useTelemetryConsent.js,MGuideFlow.vue} src/settings/meta.js; do
+          for file in src/vue/{useAnnouncements.js,useTelemetryConsent.js,MGuideFlow.vue,useReleaseAssets.js,MConnectPanel.vue} src/settings/meta.js; do
             cmp "../ds5-ui-m3e/$file" "node_modules/foundation-ui/$file"
           done
           sprite="$RUNNER_TEMP/panel-sprite.webp"

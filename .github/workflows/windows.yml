@@ -150,14 +150,47 @@ jobs:
           cd build
           cpack -G ZIP --config ./CPackConfig.cmake -D CPACK_STRIP_FILES=ON
       - name: Comprobar el contenido del ZIP
-        shell: pwsh
+        shell: python
         run: |
-          $files = tar -tf build/cpack_artifacts/Sunshine.zip
-          if (!($files -match '(^|/)sunshine\.exe$') -or !($files -match 'assets/web/index\.html')) { throw 'Paquete incompleto' }
-          foreach ($part in 'sunshine-gui.exe','alkaidlab-plugin-stylus.dll','LICENSE-foundation-panel.txt','NOTICE-foundation-panel.md') {
-            if (!($files -like "*assets/gui/$part")) { throw "Falta $part en el ZIP" }
-          }
-          (Get-FileHash build/cpack_artifacts/Sunshine.zip).Hash >> $env:GITHUB_STEP_SUMMARY
+          import hashlib
+          import os
+          from pathlib import Path
+          import zipfile
+
+          path = Path("build/cpack_artifacts/Sunshine.zip")
+          required = [
+              "sunshine.exe",
+              "assets/web/index.html",
+              "assets/gui/sunshine-gui.exe",
+              "assets/gui/alkaidlab-plugin-stylus.dll",
+              "assets/gui/LICENSE-foundation-panel.txt",
+              "assets/gui/NOTICE-foundation-panel.md",
+          ]
+          with zipfile.ZipFile(path) as archive:
+              files = set()
+              for entry in archive.infolist():
+                  if not entry.filename or "\x00" in entry.orig_filename:
+                      raise ValueError(f"Nombre de entrada inválido en el ZIP: {entry.orig_filename!r}")
+                  if not entry.is_dir() and entry.file_size:
+                      files.add(entry.filename.casefold())
+              roots = [name[:-len(required[0])] for name in files
+                       if name == required[0] or name.endswith("/" + required[0])]
+              if not roots:
+                  raise ValueError("Falta sunshine.exe o está vacío")
+              missing = min(([item for item in required if root + item.casefold() not in files]
+                             for root in roots), key=len)
+              if missing:
+                  raise ValueError(f"Faltan archivos o están vacíos: {missing}")
+              bad = archive.testzip()
+              if bad is not None:
+                  raise ValueError(f"Falló la comprobación CRC de {bad!r}")
+          with path.open("rb") as stream:
+              hasher = hashlib.sha256()
+              for block in iter(lambda: stream.read(1024 * 1024), b""):
+                  hasher.update(block)
+          digest = hasher.hexdigest()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+              print(f"Sunshine.zip verificado · SHA-256 `{digest}`", file=summary)
       - name: Guardar Sunshine portable
         uses: actions/upload-artifact@v7
         with:

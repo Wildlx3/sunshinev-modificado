@@ -475,6 +475,36 @@ index c7e84d3..27068a6 100644
          <CfgExpert :config="config" k="network_external_endpoint" help="config.network_external_endpoint_desc" />
          <CfgSwitch :config="config" k="network_bypass_proxy" def="enabled" help="config.network_bypass_proxy_desc" />
          <CfgExpert :config="config" k="stun_servers" help="config.stun_servers_desc" />
+diff --git a/src_assets/common/assets/web/tests/clientDialog.test.js b/src_assets/common/assets/web/tests/clientDialog.test.js
+index 26b6b91..30f7eb9 100644
+--- a/src_assets/common/assets/web/tests/clientDialog.test.js
++++ b/src_assets/common/assets/web/tests/clientDialog.test.js
+@@ -105,3 +105,25 @@ test('the loading and failure texts exist in every language of the page', () =>
+   assert.ok(files.length >= 20)
+   for (const f of files) assert.ok(JSON.parse(fs.readFileSync(new URL(f, dir), 'utf8')).ui.filesFailed, f)
+ })
++
++test('client cards stay offline until a single release is requested', async () => {
++  const { useReleaseAssets } = await import('../../../../../node_modules/foundation-ui/src/vue/useReleaseAssets.js')
++  const client = CLIENTS.find(c => c.product)
++  const calls = []
++  const releases = useReleaseAssets({ fetchJson: async url => {
++    calls.push(url)
++    return { channels: { latest: { version: '1', assets: [{ name: 'a' }] } } }
++  } })
++  for (const c of CLIENTS) {
++    assert.deepEqual(releases.assetsOf(c), [])
++    assert.equal(releases.versionOf(c), '')
++  }
++  await Promise.resolve()
++  assert.deepEqual(calls, [])
++  await Promise.all([releases.load(client.product), releases.load(client.product)])
++  assert.equal(calls.length, 1)
++  assert.ok(calls[0].endsWith('/' + client.product + '.json'))
++  assert.equal(releases.versionOf(client), '1')
++  await releases.load(client.product)
++  assert.equal(calls.length, 1)
++})
 diff --git a/src_assets/common/assets/web/tests/configSerialization.test.js b/src_assets/common/assets/web/tests/configSerialization.test.js
 index 8f30278..bbe846e 100644
 --- a/src_assets/common/assets/web/tests/configSerialization.test.js
@@ -788,6 +818,70 @@ index 9a8fb25..9a6bf97 100644
  // the tile of 软件更新 on 帮助与关于 opens this page with the update sheet open (`openUpdate`); the ordinary way in leaves it closed
  const props = defineProps({ params: { type: Object, default: null } })
  const sheet = ref(!!props.params?.openUpdate)
+diff --git a/src_assets/common/assets/web/views/Downloads.vue b/src_assets/common/assets/web/views/Downloads.vue
+index aa63e36..eb78dab 100644
+--- a/src_assets/common/assets/web/views/Downloads.vue
++++ b/src_assets/common/assets/web/views/Downloads.vue
+@@ -5,7 +5,6 @@ import { useI18n } from 'vue-i18n'
+ import { MButton, MChipSet, MClientTag, MDialog, MFooter, MGroup, MIcon, MItem, MPage, MSection } from 'foundation-ui/vue'
+ import { CLIENTS, clientTags, clientTexts, clientUrl, connectTexts, mirrorName, readOs, writeOs } from 'foundation-ui/clients'
+ import { MClientAssets, useReleaseAssets } from 'foundation-ui/vue'
+-import { fetchReleaseAssetTypes } from '../utils/clientReleaseDownloads.js'
+ import { CLIENT_DEVICES, clientsForDevice, deviceForPlatform } from '../utils/clientDeviceSelection.js'
+ import { extraLinks, targetName, useClientDialog } from '../utils/clientDialog.js'
+ import { downloadMessages } from '../i18n/downloads/index.js'
+@@ -56,10 +55,8 @@ const cardProduct = (card) => targetName(card.target, locale.value)
+ const CARD_ICON = { 'macos-enhanced': 'laptop_mac', 'vplus-desktop': 'desktop_windows', 'vplus-android': 'android', 'vplus-harmony': 'mobile', voidlink: 'mobile', crown: 'android', baozi: 'mobile' }
+ // A card of a system shows the shared Material symbol for that system.
+ const cardIcon = (card) => (card.target && targetPlatform(card.target)?.icon) || CARD_ICON[card.client.id] || 'devices'
+-// the tags of a card come from the release data of its client (the metadata or the GitHub release), read when the page opens and again when the language changes
+-const releaseAssets = reactive({})
+-const loadAssets = () => { for (const file of new Set(CLIENTS.map((c) => c.product).filter(Boolean))) fetchReleaseAssetTypes(file, isChinese.value ? 'zh' : 'en').then((assets) => { releaseAssets[file] = assets }) }
+-const tagsOf = (card) => clientTags(card.client, (c) => releaseAssets[c.product], locale.value, card.target || null)
++// Reuse the chosen client's release instead of contacting every repository for tags.
++const tagsOf = (card) => clientTags(card.client, releases.assetsOf, locale.value, card.target || null)
+ // a phone scans the card: the QR code of the download or store link of the client's phone system, made when the page opens
+ const PHONE = new Set(['android', 'ios', 'harmony', 'crown', 'baozi'])
+ const cardQr = reactive({})
+@@ -70,7 +67,7 @@ const qrUrlOf = async (target) => {
+   if (partner) return partner.links[0].url
+   const platform = targetPlatform(target)
+   const language = isChinese.value ? 'zh' : 'en'
+-  const urls = platform.resolveDownloadUrls ? await platform.resolveDownloadUrls(language) : platform.getDownloadUrls(language)
++  const urls = platform.getDownloadUrls(language)
+   return urls.primary
+ }
+ const loadQr = async () => {
+@@ -112,10 +109,16 @@ const openLink = (url) => openExternalUrl(url).catch((error) => console.error('F
+ 
+ // The popup of a card: that client's files (read once per product, the popup fills in place when they arrive), and the pages that are not files
+ const loaded = reactive({})
+-const loadReleases = () => { for (const product of new Set(CLIENTS.map((c) => c.product).filter(Boolean))) releases.load(product).then(() => { loaded[product] = true }) }
+ // the card that opened the popup gets the focus back
+ const focusCard = (key) => nextTick(() => { for (const el of document.querySelectorAll('[data-card]')) if (el.dataset.card === key) el.focus() })
+-const { card: dialogCard, groups: dialogGroups, open: openDialog, close: closeDialog } = useClientDialog({ assetsOf: (client) => releases.assetsOf(client), loadedOf: (client) => !!loaded[client.product], locale, restoreFocus: focusCard })
++const { card: dialogCard, groups: dialogGroups, open: showDialog, close: closeDialog } = useClientDialog({ assetsOf: (client) => releases.assetsOf(client), loadedOf: (client) => !!loaded[client.product], locale, restoreFocus: focusCard })
++const openDialog = (card) => {
++  showDialog(card)
++  const product = card.client.product
++  if (!product) return
++  loaded[product] = false
++  void releases.load(product).then(() => { loaded[product] = true })
++}
+ // the platform of the card (the single target of the list, or the card's own) gives the feature list and the note
+ const cardPlatform = (card) => {
+   const target = card.target || (card.client.targets.length === 1 ? card.client.targets[0] : null)
+@@ -132,8 +135,8 @@ const extraDetail = (link) => (link.detail || link.detailKey ? linkDetail(link)
+ const pageLabel = computed(() => (dialogCard.value?.client.targets.some((t) => targetPlatform(t)?.kind === 'store') ? copy.value.openStore : copy.value.openPage))
+ // /downloads?platform=android opens that device's first client.
+ const openWanted = () => { const card = sections.value.flatMap((section) => section.cards).find((c) => c.target?.platform === queryPlatform); if (card) openDialog(card) }
+-watch(locale, () => { loadAssets(); void loadQr() })
+-onMounted(() => { loadAssets(); loadReleases(); void loadQr(); if (queryPlatform) openWanted() })
++watch(locale, () => { void loadQr() })
++onMounted(() => { void loadQr(); if (queryPlatform) openWanted() })
+ watch(selectedDevice, () => { void loadQr() })
+ </script>
+ 
 diff --git a/src_assets/common/assets/web/views/Home.vue b/src_assets/common/assets/web/views/Home.vue
 index 76077ad..cb7991c 100644
 --- a/src_assets/common/assets/web/views/Home.vue

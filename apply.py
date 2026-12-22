@@ -51,4 +51,7 @@ exclude(panel, 'src-tauri/src/clipboard.rs', '/api/telemetry/', 'send_health_eve
 exclude(panel, 'src-tauri/src/update.rs', 'check_for_updates_on_startup(app_clone)')
 exclude(panel, 'src/renderer/components/SidebarMenu.vue', 'panelTelemetry', 'startAutoReport', 'useFeedbackReplies', 'devActivity.start()')
 exclude(panel, 'src/renderer/toolbar/ToolbarApp.vue', 'assets.alkaidlab.com', 'fetch_remote_bytes', 'fetch_speech_phrases')
+for file in ('src-tauri/src/controllermeta.rs', 'src-tauri/src/github_download.rs'):
+    exclude(panel, file, 'ghproxy.com', 'ghfast.top', 'ghapi.hackhub.cn')
+exclude(panel, 'src/renderer/home/index.vue', 'api.star-history.com', 'checkLatestVersion()')
 print('Controles de privacidad verificados')

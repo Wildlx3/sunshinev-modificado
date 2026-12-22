@@ -1,0 +1,107 @@
+diff --git a/src/settings/meta.js b/src/settings/meta.js
+index ce58b46..217a771 100644
+--- a/src/settings/meta.js
++++ b/src/settings/meta.js
+@@ -116,14 +116,14 @@ export const SETTING_META = Object.freeze({
+   pair_max_attempts: N(3, 10, 0, 50, 1, '', { risk: 'high' }),
+   ping_timeout: N(3, 10000, 1000, 60000, 500, ' ms'),
+   close_verify_safe: S(3, false, { risk: 'medium' }),
+-  client_fingerprint_remote_rules: S(3, true),
++  client_fingerprint_remote_rules: S(3, false),
+   client_fingerprint_rules_url: F(3, null),
+   client_fingerprint_rules_refresh_hours: F(3, 24),
+   client_fingerprint_rules_certificate: F(3, null),
+-  network_external_check: S(3, true), // the host stores enabled/disabled
++  network_external_check: S(3, false), // the host stores enabled/disabled
+   network_external_endpoint: F(3, null),
+   network_bypass_proxy: S(3, true),
+-  stun_servers: F(3, null), // one host or host:port per line; empty uses the built-in list, none turns them off
++  stun_servers: F(3, 'none'), // one host or host:port per line; empty uses the built-in list, none turns them off
+   // 配置文件
+   file_apps: D(3, 'apps.json'),
+   credentials_file: D(3, 'sunshine_state.json', { risk: 'high' }),
+diff --git a/src/vue/MGuideFlow.vue b/src/vue/MGuideFlow.vue
+index 01f06af..1efe0f7 100644
+--- a/src/vue/MGuideFlow.vue
++++ b/src/vue/MGuideFlow.vue
+@@ -200,7 +200,7 @@ const pickLocale = (value) => props.callbacks.setLocale?.(value)
+ const C = computed(() => errorTexts(props.locale))
+ const S = computed(() => updateSourceTexts(props.locale))
+ // the one-time notice that error reports and usage statistics are on: shown on the first screen until the person leaves it
+-const errorsNotice = ref(!errorsNoticeSeen())
++const errorsNotice = ref(false)
+ const errorsParts = computed(() => C.value.errorsNotice.split('{link}'))
+ watch(id, (now, before) => { if (before === 'intro' && now !== 'intro') markErrorsNoticeSeen() })
+ onBeforeUnmount(() => { if (errorsNotice.value && id.value !== 'intro') markErrorsNoticeSeen() })
+diff --git a/src/vue/useAnnouncements.js b/src/vue/useAnnouncements.js
+index f1f99f2..7243c90 100644
+--- a/src/vue/useAnnouncements.js
++++ b/src/vue/useAnnouncements.js
+@@ -15,7 +15,7 @@ let timer = 0
+ let ticker = 0
+ 
+ async function refresh(force = false, locale = 'en') {
+-  items.value = await fetchAnnouncements({ force, urls: announcementUrlsFor(locale) })
++  items.value = [] // built-in notices only
+   raw.value = items.value
+   shown.value = loadShown(); acked.value = loadAcked(); hidden.value = loadHidden(); revisions.value = loadRevisions()
+   dismissed.value = loadDismissed()
+diff --git a/src/vue/useTelemetryConsent.js b/src/vue/useTelemetryConsent.js
+index 5fba5d2..28a5441 100644
+--- a/src/vue/useTelemetryConsent.js
++++ b/src/vue/useTelemetryConsent.js
+@@ -9,47 +9,13 @@ import { saveSettingKey } from '../settings/save.js'
+ export const CONSENT_EVENT = 'foundation-telemetry-consent'
+ export const ERRORS_EVENT = 'foundation-telemetry-errors'
+ export const ERRORS_REQUEST_EVENT = 'foundation-telemetry-errors-request'
+-const consent = ref(readConsent())
+-const errors = ref(readErrors())
+-const hostKnows = { errors: null }
+-// whether the window knows the person's own answer about usage statistics: from its own cache at once, else when the host has answered (or has failed to). A page that sends something because of the choice waits for this, not for a guess.
+-const loaded = ref(storedConsent() !== null)
+-const announce = (name, detail) => { try { window.dispatchEvent(new CustomEvent(name, { detail })) } catch { /* no window */ } }
++const consent = ref('off')
++const errors = ref('off')
++const loaded = ref(true)
+ 
+-export function useTelemetryConsent({ api = null } = {}) {
+-  async function refresh() {
+-    if (!api) { loaded.value = true; announce(CONSENT_EVENT, consent.value); return consent.value }
+-    try {
+-      const config = await api.getJson('/api/config')
+-      const host = answeredConsent(config && config[HOST_CONSENT_KEY])
+-      if (host) { consent.value = host; writeConsent(host) }
+-      // an answer given in this window before the host knew it is handed to the host; the default is not an answer and is not written
+-      else if (storedConsent() !== null) void saveSettingKey(api, HOST_CONSENT_KEY, consent.value)
+-      const hostErrors = config && config[HOST_ERRORS_KEY]
+-      if (hostErrors !== undefined && hostErrors !== '') { errors.value = normalizeErrors(hostErrors); writeErrors(errors.value); hostKnows.errors = errors.value }
+-      else if (errors.value === 'off') void saveSettingKey(api, HOST_ERRORS_KEY, 'off')
+-    } catch { /* the cached answer stands */ }
+-    loaded.value = true
+-    // the host has answered (or cannot): the collector, which holds back while this window has no answer of its own, now knows what stands
+-    announce(CONSENT_EVENT, consent.value)
+-    return consent.value
+-  }
+-  /** The choice about usage statistics ('on' | 'off'); takes effect at once, for the collector listens to CONSENT_EVENT and reads the stored answer on every send. */
+-  async function answer(value) {
+-    consent.value = normalizeConsent(value)
+-    loaded.value = true
+-    writeConsent(consent.value)
+-    announce(CONSENT_EVENT, consent.value)
+-    if (api) { try { await saveSettingKey(api, HOST_CONSENT_KEY, consent.value) } catch { /* the cached answer stands */ } }
+-  }
+-  /** Error reports on or off (关于 › 隐私, or the box of the report sheet). */
+-  async function setErrors(value) {
+-    errors.value = normalizeErrors(value)
+-    writeErrors(errors.value)
+-    announce(ERRORS_EVENT, errors.value)
+-    if (api && hostKnows.errors !== errors.value) { hostKnows.errors = errors.value; try { await saveSettingKey(api, HOST_ERRORS_KEY, errors.value) } catch { /* the cached answer stands */ } }
+-  }
+-  // the box of the report sheet sits in a component that has no composable: it asks through this event, and the composable of the product keeps and saves the answer
+-  if (typeof window !== 'undefined') window.addEventListener(ERRORS_REQUEST_EVENT, (event) => { void setErrors(event.detail) })
++export function useTelemetryConsent() {
++  const refresh = async () => 'off'
++  const answer = refresh
++  const setErrors = refresh
+   return { consent, errors, loaded, refresh, answer, setErrors, errorsNoticeSeen, markErrorsNoticeSeen }
+ }

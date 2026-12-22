@@ -1,0 +1,834 @@
+diff --git a/src/config.cpp b/src/config.cpp
+index b4c1286..e68ce55 100644
+--- a/src/config.cpp
++++ b/src/config.cpp
+@@ -627,8 +627,8 @@ namespace config {
+     false,  // usb_wired_streaming_enabled: explicit host opt-in
+     {},  // external_ip
+     {},  // external_endpoints
+-    {},  // stun_servers
+-    "enabled",  // network_external_check
++    "none",  // stun_servers
++    "disabled",  // network_external_check
+     {},  // network_external_endpoint
+     "enabled",  // network_bypass_proxy
+     {
+@@ -649,7 +649,7 @@ namespace config {
+ 
+     10,  // pair_max_attempts: default 10 attempts per IP per 60s
+ 
+-    true,  // client_fingerprint_remote_rules
++    false,  // client_fingerprint_remote_rules
+     "https://raw.githubusercontent.com/AlkaidLab/sunshine-client-fingerprint-rules/main/stable.json",
+     {},  // client_fingerprint_rules_certificate (empty uses the pinned built-in certificate)
+     24,  // client_fingerprint_rules_refresh_hours
+diff --git a/src/confighttp/telemetry.cpp b/src/confighttp/telemetry.cpp
+index 5cc1062..ca54be5 100644
+--- a/src/confighttp/telemetry.cpp
++++ b/src/confighttp/telemetry.cpp
+@@ -87,8 +87,6 @@ namespace confighttp::telemetry_api {
+ 
+   void
+   register_routes(https_server_t &server) {
+-    server.resource["^/api/telemetry/identity$"]["GET"] = getIdentity;
+-    server.resource["^/api/telemetry/events$"]["POST"] = postEvents;
+     server.resource["^/api/telemetry/status$"]["GET"] = getStatus;
+     server.resource["^/api/telemetry/preview$"]["GET"] = getPreview;
+   }
+diff --git a/src/crash/crash_core.cpp b/src/crash/crash_core.cpp
+index bb149c0..1bc75d5 100644
+--- a/src/crash/crash_core.cpp
++++ b/src/crash/crash_core.cpp
+@@ -437,12 +437,8 @@ namespace crash {
+   }
+ 
+   bool
+-  errors_enabled_from_conf(std::string_view text) {
+-    auto falsy = [](const std::string &v) { return iequal(v, "off") || iequal(v, "false") || iequal(v, "0"); };
+-    const auto own = conf_value(text, "telemetry_errors");
+-    if (!own.empty()) return !falsy(own);
+-    // someone who said no to the old single question said no to everything that leaves the computer
+-    return conf_value(text, "telemetry_consent") != "off";
++  errors_enabled_from_conf(std::string_view) {
++    return false;
+   }
+ 
+   std::string
+diff --git a/src/crash/crash_upload.cpp b/src/crash/crash_upload.cpp
+index 126623b..17523f7 100644
+--- a/src/crash/crash_upload.cpp
++++ b/src/crash/crash_upload.cpp
+@@ -111,48 +111,7 @@ namespace crash {
+     /// One multipart POST. `dump`, `log` and `image` (the screenshot of a feedback report) are optional.
+     answer_t
+     post(const std::string &url, const std::string &meta, const std::string &dump, const logfile::packed_t *log = nullptr, const std::string *image = nullptr, long timeout_s = 120) {
+-      answer_t answer;
+-      CURL *curl = curl_easy_init();
+-      if (!curl) return answer;
+-      curl_mime *mime = curl_mime_init(curl);
+-      auto *part = curl_mime_addpart(mime);
+-      curl_mime_name(part, "meta");
+-      curl_mime_data(part, meta.data(), meta.size());
+-      curl_mime_type(part, "application/json");
+-      if (!dump.empty()) {
+-        part = curl_mime_addpart(mime);
+-        curl_mime_name(part, "dump");
+-        curl_mime_data(part, dump.data(), dump.size());
+-        curl_mime_filename(part, "crash.dmp");
+-        curl_mime_type(part, "application/octet-stream");
+-      }
+-      if (log) add_log_parts(mime, *log);
+-      if (image) {
+-        part = curl_mime_addpart(mime);
+-        curl_mime_name(part, "image");
+-        curl_mime_data(part, image->data(), image->size());
+-        curl_mime_filename(part, "screenshot");
+-        curl_mime_type(part, "application/octet-stream");  // the server judges by the first bytes
+-      }
+-      curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+-      curl_easy_setopt(curl, CURLOPT_MIMEPOST, mime);
+-      curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, collect_body);
+-      curl_easy_setopt(curl, CURLOPT_WRITEDATA, &answer.body);
+-      curl_easy_setopt(curl, CURLOPT_HEADERFUNCTION, header_line);
+-      curl_easy_setopt(curl, CURLOPT_HEADERDATA, &answer.retry_after);
+-      curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT, 10L);
+-      curl_easy_setopt(curl, CURLOPT_TIMEOUT, timeout_s);
+-      curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+-      curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+-      curl_easy_setopt(curl, CURLOPT_SSLVERSION, CURL_SSLVERSION_TLSv1_2);
+-      curl_easy_setopt(curl, CURLOPT_USERAGENT, "FoundationSunshine-crash/1");
+-      curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+-      curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, stop_requested);
+-      const CURLcode rc = curl_easy_perform(curl);
+-      if (rc == CURLE_OK) curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &answer.status);
+-      curl_mime_free(mime);
+-      curl_easy_cleanup(curl);
+-      return answer;
++      return {};  // No dumps, logs or screenshots leave this build.
+     }
+ 
+     /// The configured log path (sunshine.conf log_path), else sunshine.log in the config directory.
+diff --git a/src/main.cpp b/src/main.cpp
+index 5123de3..b6b39f0 100644
+--- a/src/main.cpp
++++ b/src/main.cpp
+@@ -442,24 +442,7 @@ main(int argc, char *argv[]) {
+   // the version should be printed to the log before anything else
+   BOOST_LOG(info) << build_info::product_name() << " version: " << build_info::version();
+ 
+-  // Usage statistics, error counts and stream quality (docs/privacy_telemetry.md). Each kind is sent only while its own choice is on; nothing here can fail the start.
+-  telemetry::start();
+-  // a stream that began while the encoder probe was running learns its encoder later
+-  telemetry::set_encoder_resolver([] { return video::session_encoder_name(); });
+-  telemetry::set_session_probe([] {
+-    std::vector<telemetry::session_probe_t> probes;
+-    for (const auto &info : stream::session::get_all_sessions_info()) {
+-      telemetry::session_probe_t probe;
+-      probe.session_id = info.session_id;
+-      if (info.rtt_ms) probe.rtt_ms = *info.rtt_ms;
+-      probe.loss_pct = info.packet_loss;
+-      probe.dropped_frames = info.dropped_frames;
+-      probe.measured_kbps = info.measured_bitrate_kbps;
+-      probe.target_kbps = info.bitrate;
+-      probes.push_back(probe);
+-    }
+-    return probes;
+-  });
++  // Privacy build: no event service or session probes.
+ 
+ #ifdef _WIN32
+   // Cache the result of is_running_as_system() check once at startup
+@@ -544,10 +527,6 @@ main(int argc, char *argv[]) {
+                        << startup_guard.policy().loop_threshold << " times in a row; the encoder check and the display recovery of the start are skipped"sv;
+   }
+ 
+-  // The second and later passes of the uploader find what a crash left; the first waits out the start. SUNSHINE_TEST_CRASH makes this process
+-  // fail on purpose (tests only), after the handlers and the consent are in place.
+-  crash::start_uploader();
+-  crash::run_test_switch();
+   // The start is one busy stretch of the main thread: a driver call that never returns here shows up as a "hang" report.
+   crash::watched_thread_t crash_main_watch("main-startup", 300000);
+   std::optional<crash::busy_scope_t> crash_startup_busy;
+diff --git a/src/sparxie/runtime.cpp b/src/sparxie/runtime.cpp
+index 67d0eb2..7030c86 100644
+--- a/src/sparxie/runtime.cpp
++++ b/src/sparxie/runtime.cpp
+@@ -231,12 +231,7 @@ namespace sparxie {
+   }
+   void
+   note_host_started() {
+-    try {
+-      request_art_refresh();
+-    }
+-    catch (...) {
+-      BOOST_LOG(warning) << "Sparxie: could not start artwork refresh";
+-    }
++    // Artwork is refreshed only on request.
+     // a session that was cut off by a host restart left its values written: put them back now (a game that is running keeps them until it quits)
+     try {
+       std::thread([] {
+diff --git a/src/telemetry/telemetry.cpp b/src/telemetry/telemetry.cpp
+index e682d54..2a4330f 100644
+--- a/src/telemetry/telemetry.cpp
++++ b/src/telemetry/telemetry.cpp
+@@ -110,16 +110,12 @@ namespace telemetry {
+ 
+     void
+     refresh_consent_cache() {
+-      if (const auto snapshot = config::get_config_snapshot()) {
+-        const auto c = consent_from_snapshot(*snapshot);
+-        consent_cache.usage.store(c.usage, std::memory_order_relaxed);
+-        consent_cache.errors.store(c.errors, std::memory_order_relaxed);
+-      }
++      // The two flags stay false even after importing an old config.
+     }
+ 
+     post_result_t
+     http_post(const std::string &url, const std::string &content_type, const std::string &body) {
+-      return post_once(url, content_type, body, std::string { "FoundationSunshine/" } + build_info::version());
++      return {};  // Never forward telemetry, including manual feedback.
+     }
+ 
+     std::string
+@@ -564,109 +560,7 @@ namespace telemetry {
+ 
+   void
+   start() {
+-    std::lock_guard lifecycle { lifecycle_mutex };
+-    if (runner) return;
+-    try {
+-      std::string endpoint { DEFAULT_ENDPOINT };
+-      if (const auto snapshot = config::get_config_snapshot()) {
+-        endpoint = read_endpoint_from(*snapshot);
+-        const auto c = consent_from_snapshot(*snapshot);
+-        consent_cache.usage.store(c.usage);
+-        consent_cache.errors.store(c.errors);
+-      }
+-      service_options_t options;
+-      options.dir = platf::appdata() / "telemetry";
+-      options.endpoint = endpoint;
+-      options.aggregate_interval_ms = 6 * 60 * 60 * 1000;  // high-volume usage and experience records leave merged, at most every six hours and at exit
+-      // Routine records leave once a day, from the install's own moment of the day, and only for a sample of the installs (default one in ten; the service's answer replaces it); crash reports, error reports and
+-      // feedback do not wait for either (report_slot.h, service.h)
+-      options.routine_slot = true;
+-      options.sample_rate = 0.1;
+-      for (const char *variable : { "COMPUTERNAME", "HOSTNAME", "USERNAME", "USER", "LOGNAME" })
+-        if (const char *value = std::getenv(variable)) options.redact_words.emplace_back(value);
+-      service_deps_t deps;
+-      deps.consent = [] { return consent_t { consent_cache.usage.load(std::memory_order_relaxed), consent_cache.errors.load(std::memory_order_relaxed) }; };
+-      deps.post = [](const std::string &url, const std::string &body) { return http_post(url, "application/json", body); };
+-      deps.session_log = [](const std::string &endpoint, const std::string &install_id, const std::string &version) { return crash::upload_session_log(endpoint, install_id, version); };
+-      deps.session_log_state = [] { return std::string { crash::session_log_state() }; };
+-      deps.session_shot = [](const std::string &endpoint, const std::string &install_id, const std::string &version, const std::string &image) { return crash::upload_session_shot(endpoint, install_id, version, image); };
+-      deps.session_shot_state = [] { return std::string { crash::session_shot_state() }; };
+-      // the page waits 45 s for the answer to a feedback report: the uploads and the log's packing get 35 s of it, the rest is the report's own writing and the answer
+-      deps.feedback_budget_begin = [] { crash::begin_feedback_budget(std::chrono::seconds { 35 }); };
+-      deps.feedback_budget_end = [] { crash::end_feedback_budget(); };
+-      deps.boot_ms = [] {
+-        const auto now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+-#ifdef _WIN32
+-        return static_cast<std::int64_t>(now - static_cast<std::int64_t>(GetTickCount64()));
+-#elif defined(__APPLE__)
+-        // macOS has no CLOCK_BOOTTIME: the kernel keeps the time of the boot itself
+-        (void) now;
+-        timeval boot {};
+-        std::size_t size = sizeof(boot);
+-        int name[2] = { CTL_KERN, KERN_BOOTTIME };
+-        if (sysctl(name, 2, &boot, &size, nullptr, 0) != 0 || boot.tv_sec <= 0) return std::int64_t { 0 };
+-        return static_cast<std::int64_t>(boot.tv_sec) * 1000 + boot.tv_usec / 1000;
+-#elif defined(CLOCK_BOOTTIME)
+-        timespec ts {};
+-        if (clock_gettime(CLOCK_BOOTTIME, &ts) != 0) return std::int64_t { 0 };
+-        return static_cast<std::int64_t>(now - (static_cast<std::int64_t>(ts.tv_sec) * 1000 + ts.tv_nsec / 1'000'000));
+-#else
+-        (void) now;
+-        return std::int64_t { 0 };
+-#endif
+-      };
+-      deps.boot_id = [] { return boot_identity(); };
+-      start_steady_ms.store(steady_ms());
+-      auto service = std::make_shared<service_t>(std::move(options), std::move(deps));
+-      context_t ctx;
+-      ctx.version = build_info::version();
+-      ctx.channel = channel_name();
+-      ctx.os = os_name();
+-      ctx.arch = arch_name();
+-      ctx.locale = config::sunshine.locale;
+-      service->set_context(std::move(ctx));
+-      service->reconcile_consent();  // a choice that was turned off while the host was not running (the config file edited) gets its record now; the first run only remembers the choices
+-      service->begin_run_marker();  // the previous run did not end by itself? reported once, for that run
+-      {
+-        std::lock_guard lock { slot_mutex };
+-        service_slot() = service;
+-      }
+-      // the per-frame timings and counters of the streaming code reach the stream trackers through these (a null hook until now: the encode and capture sums of stream_quality were empty)
+-      hooks::table().frame_encoded.store(&telemetry::frame_encoded, std::memory_order_release);
+-      hooks::table().encode_ms.store(&telemetry::encode_ms, std::memory_order_release);
+-      hooks::table().capture_ms.store(&telemetry::capture_ms, std::memory_order_release);
+-      hooks::table().sample.store(&telemetry::record_sample, std::memory_order_release);
+-      hooks::table().count.store(&telemetry::record_count, std::memory_order_release);
+-      hooks::table().frame_done.store(&telemetry::record_frame_done, std::memory_order_release);
+-      log_sink = boost::make_shared<log_sink_t>(boost::make_shared<log_backend_t>());
+-      bl::core::get()->add_sink(log_sink);
+-#ifdef _WIN32
+-      // An install that failed earlier names its step and a code word in install-result.json (tools/installer_shell.cpp, kRunRoot): the first start after it reports each once as an error of the installer.
+-      if (const char *program_data = std::getenv("ProgramData"))
+-        for (const auto &failure : take_installer_failures(std::filesystem::path { program_data } / "FoundationSunshine" / "install-runs")) service->report_error(failure);
+-      // A crash of the virtual display driver leaves an Application Error event (1000) for ZakoVDD.dll. Each one is reported once, as the facts only: it happened, when (the event's time is the event's
+-      // own, the report carries the time of sending), the module, the exception code and the offset. The cursor is the time of the newest one taken; the first start looks back one day.
+-      try {
+-        const auto cursor_file = platf::appdata() / "telemetry" / "wer_cursor";
+-        std::int64_t since = 0;
+-        if (std::ifstream in { cursor_file }) in >> since;
+-        const auto now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+-        if (since <= 0) since = now_ms - 24LL * 3600 * 1000;
+-        std::int64_t newest = since;
+-        for (const auto &fault : read_vdd_faults(since, 3)) {
+-          service->emit(kind_e::error, "wer_event", wer_props(fault), "host", {}, 0);
+-          newest = std::max(newest, fault.time_ms);
+-        }
+-        std::ofstream { cursor_file, std::ios::trunc } << std::max<std::int64_t>(newest, now_ms) << '\n';
+-      }
+-      catch (...) {
+-      }
+-#endif
+-      runner = std::make_unique<runner_t>(std::move(service));
+-    }
+-    catch (...) {
+-      BOOST_LOG(warning) << "Telemetry could not start"sv;
+-    }
++    // No worker, device inventory, queue, upload callbacks or frame hooks.
+   }
+ 
+   void
+diff --git a/src_assets/common/assets/web/composables/useConfig.js b/src_assets/common/assets/web/composables/useConfig.js
+index 027cde8..8da81e6 100644
+--- a/src_assets/common/assets/web/composables/useConfig.js
++++ b/src_assets/common/assets/web/composables/useConfig.js
+@@ -129,14 +129,14 @@ const DEFAULT_TABS = [
+       fec_percentage: 20,
+       fec_auto: 'disabled',
+       fec_auto_max_percentage: 50,
+-      client_fingerprint_remote_rules: true,
++      client_fingerprint_remote_rules: false,
+       client_fingerprint_rules_url: '',
+       client_fingerprint_rules_refresh_hours: 24,
+       client_fingerprint_rules_certificate: '',
+-      network_external_check: 'enabled',
++      network_external_check: 'disabled',
+       network_external_endpoint: '',
+       network_bypass_proxy: 'enabled',
+-      stun_servers: '',
++      stun_servers: 'none',
+       usb_wired_streaming_enabled: false,
+     },
+   },
+diff --git a/src_assets/common/assets/web/composables/useUpdateStatus.js b/src_assets/common/assets/web/composables/useUpdateStatus.js
+index 9afc353..495d5cb 100644
+--- a/src_assets/common/assets/web/composables/useUpdateStatus.js
++++ b/src_assets/common/assets/web/composables/useUpdateStatus.js
+@@ -15,7 +15,7 @@ const build = () => {
+ 
+   const run = async (fresh) => {
+     if (!config || fresh) config = await apiJson('/api/config')
+-    await v.fetchVersions(config)
++    await v.fetchVersions(config, fresh)
+     if (v.versionCheckStatus.value === VERSION_CHECK_STATUS.READY) checkedAt.value = Date.now()
+   }
+   // A check that is already running is joined; `force` asks the host for its configuration again (the pre-release choice may have changed).
+diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
+index b3e9492..ab6c9ad 100644
+--- a/src_assets/common/assets/web/composables/useVersion.js
++++ b/src_assets/common/assets/web/composables/useVersion.js
+@@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
+ import { trackEvents } from '../config/telemetry.js'
+ import { apiJson } from '../utils/apiFetch.js'
+ 
+-const GITHUB_API_BASE = 'https://api.github.com/repos/qiin2333/Sunshine/releases'
++const GITHUB_API_BASE = 'https://api.github.com/repos/AlkaidLab/foundation-sunshine/releases'
+ 
+ export const VERSION_CHECK_STATUS = Object.freeze({
+   IDLE: 'idle',
+@@ -84,7 +84,7 @@ export function useVersion() {
+   /**
+    * 获取版本信息
+    */
+-  const fetchVersions = async (config) => {
++  const fetchVersions = async (config, remote = false) => {
+     versionCheckStatus.value = VERSION_CHECK_STATUS.CHECKING
+     githubVersion.value = null
+     preReleaseVersion.value = null
+@@ -100,7 +100,10 @@ export function useVersion() {
+         buildInfo.value = null
+       }
+       
+-      // 稳定版检查始终执行，预发布列表仅在用户订阅时请求
++      if (!remote) {
++        versionCheckStatus.value = VERSION_CHECK_STATUS.IDLE
++        return
++      }
+       const latestData = await fetchGitHub(`${GITHUB_API_BASE}/latest`)
+       githubVersion.value = new SunshineVersion(latestData, null)
+ 
+diff --git a/src_assets/common/assets/web/config/telemetry.js b/src_assets/common/assets/web/config/telemetry.js
+index b3c6d2c..4c84e03 100644
+--- a/src_assets/common/assets/web/config/telemetry.js
++++ b/src_assets/common/assets/web/config/telemetry.js
+@@ -1,37 +1,18 @@
+-import { createEventSender, installEventListeners, setReportTransport } from 'foundation-ui/telemetry'
+-import { apiFetch, setApiFetchWrapper } from '../utils/apiFetch.js'
+-
+-// Usage counts, experience numbers and errors of the Web UI (telemetry v1, docs/privacy_telemetry.md). The sender and its rules are the library's (foundation-ui/telemetry/events.js): the page hands its events to the
+-// host it is served from, which sends them with its own to the developers' server. No Google script is loaded.
+-const sender = createEventSender({
+-  product: 'web',
+-  post: (body, { keepalive }) => apiFetch('/api/telemetry/events', { method: 'POST', body, keepalive, credentials: 'same-origin' }),
++// Keep the interfaces used by the original views without recording events.
++const noop = () => {}
++export const setTelemetryContext = noop
++export const flushTelemetry = noop
++export const trackEvents = Object.freeze({
++  appStart: noop,
++  pageView: noop,
++  homeReady: noop,
++  userAction: noop,
++  appAdded: noop,
++  appDeleted: noop,
++  configChanged: noop,
++  errorOccurred: noop,
++  devicePaired: noop,
++  guideFunnel: noop,
++  versionChecked: noop,
++  gpuReported: noop,
+ })
+-installEventListeners(sender)
+-// the calls of the page to its host are timed per endpoint word (a no-op where the window has no PerformanceObserver)
+-setApiFetchWrapper((f) => (typeof sender.timedFetch === 'function' ? sender.timedFetch(f) : f))
+-// the reports the person sends by hand (the error dialog's form) and the automatic issues travel the same way: to this host, which sends them on
+-setReportTransport((events) => sender.postNow(events))
+-
+-/** The version of the shell as shown, and whether this page is embedded in the control panel, which counts for itself. */
+-export const setTelemetryContext = (context) => sender.setContext(context)
+-export const flushTelemetry = () => sender.flush({ keepalive: true })
+-
+-export const trackEvents = {
+-  appStart: () => sender.track.appStart({ startMs: typeof performance !== 'undefined' ? performance.now() : undefined }),
+-  pageView: (page) => sender.track.pageView(page),
+-  // the home page has its content and its handlers: the moment the page itself calls ready (foundation-ui pagePerf.js markInteractive)
+-  homeReady: () => sender.perf?.markInteractive?.('home'),
+-  // a fixed word for a feature, never a name the person chose
+-  userAction: (action) => sender.feature(`web.${action}`),
+-  appAdded: () => sender.feature('web.app_added'),
+-  appDeleted: () => sender.feature('web.app_deleted'),
+-  configChanged: (section) => sender.feature(`web.config_saved.${String(section ?? '').slice(0, 20)}`),
+-  errorOccurred: (type, message) => sender.track.error(type, message),
+-  devicePaired: () => sender.feature('web.device_paired'),
+-  // a step of the first-run guide: the guide's funnel (foundation-ui telemetry/guideEvents.js), usage kind
+-  guideFunnel: (props) => sender.track.guideFunnel(props),
+-  // the version check and the GPU are known to the host, which reports its own version and GPU vendor with every batch
+-  versionChecked: () => {},
+-  gpuReported: () => {},
+-}
+diff --git a/src_assets/common/assets/web/configs/tabs/Network.vue b/src_assets/common/assets/web/configs/tabs/Network.vue
+index c7e84d3..27068a6 100644
+--- a/src_assets/common/assets/web/configs/tabs/Network.vue
++++ b/src_assets/common/assets/web/configs/tabs/Network.vue
+@@ -57,7 +57,7 @@ const defaultMoonlightPort = 47989
+ const config = ref(props.config)
+ const scope = computed({ get: () => config.value.origin_web_ui_allowed ?? 'lan', set: (value) => { config.value.origin_web_ui_allowed = value } })
+ const bind = computed({ get: () => config.value.bind_address ?? '', set: (value) => { config.value.bind_address = value } })
+-const fingerprintRules = computed(() => String(config.value.client_fingerprint_remote_rules ?? true) !== 'false')
++const fingerprintRules = computed(() => String(config.value.client_fingerprint_remote_rules ?? false) !== 'false')
+ const qrMatrix = (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules
+ const copyText = (text) => navigator.clipboard.writeText(text)
+ const goPassword = () => { window.location.href = '/password' }
+@@ -183,7 +183,7 @@ const portRows = computed(() => {
+         <CfgExpert :config="config" k="pair_max_attempts" />
+         <CfgExpert :config="config" k="ping_timeout" />
+         <CfgExpert :config="config" k="close_verify_safe" />
+-        <CfgSwitch :config="config" k="client_fingerprint_remote_rules" :on="true" :off="false" def="true" help="config.client_fingerprint_remote_rules_desc" />
++        <CfgSwitch :config="config" k="client_fingerprint_remote_rules" :on="true" :off="false" def="false" help="config.client_fingerprint_remote_rules_desc" />
+         <CfgExpert v-if="fingerprintRules" :config="config" k="client_fingerprint_rules_url" help="config.client_fingerprint_rules_url_desc" />
+         <CfgExpert v-if="fingerprintRules" :config="config" k="client_fingerprint_rules_refresh_hours" type="number" placeholder="24" min="1" max="168" help="config.client_fingerprint_rules_refresh_hours_desc" />
+         <CfgExpert v-if="fingerprintRules" :config="config" k="client_fingerprint_rules_certificate" help="config.client_fingerprint_rules_certificate_desc" />
+@@ -191,7 +191,7 @@ const portRows = computed(() => {
+     </MSection>
+     <MSection :title="$t('config.network_external_title')">
+       <MGroup>
+-        <CfgSwitch :config="config" k="network_external_check" def="enabled" help="config.network_external_check_desc" />
++        <CfgSwitch :config="config" k="network_external_check" def="disabled" help="config.network_external_check_desc" />
+         <CfgExpert :config="config" k="network_external_endpoint" help="config.network_external_endpoint_desc" />
+         <CfgSwitch :config="config" k="network_bypass_proxy" def="enabled" help="config.network_bypass_proxy_desc" />
+         <CfgExpert :config="config" k="stun_servers" help="config.stun_servers_desc" />
+diff --git a/src_assets/common/assets/web/tests/configSerialization.test.js b/src_assets/common/assets/web/tests/configSerialization.test.js
+index 8f30278..bbe846e 100644
+--- a/src_assets/common/assets/web/tests/configSerialization.test.js
++++ b/src_assets/common/assets/web/tests/configSerialization.test.js
+@@ -125,7 +125,7 @@ test('a proxy bypass the host reads as off is saved as off and is not dropped as
+   state.config.value.fec_percentage = 30
+   assert.equal(await state.save(), true)
+   assert.equal(postedConfig.network_bypass_proxy, 'disabled')
+-  assert.equal('network_external_check' in postedConfig, false)
++  assert.equal(postedConfig.network_external_check, 'enabled')
+ })
+ 
+ test('toggling boolean switches back to initial values leaves no unsaved changes', async (t) => {
+diff --git a/src_assets/common/assets/web/tests/feedbackReplies.test.js b/src_assets/common/assets/web/tests/feedbackReplies.test.js
+index a769f29..4c80f4a 100644
+--- a/src_assets/common/assets/web/tests/feedbackReplies.test.js
++++ b/src_assets/common/assets/web/tests/feedbackReplies.test.js
+@@ -2,15 +2,10 @@ import test from 'node:test'
+ import assert from 'node:assert/strict'
+ import { readFile } from 'node:fs/promises'
+ 
+-// The developers' answers to the feedback the person sent come back to this page: the shell asks for them (the library's useFeedbackReplies) and puts each new one into the status button of the caption bar;
+-// the sheet that shows an answer is drawn by DevReportHost, which the shell already mounts for the feedback panel. A page embedded in the Panel leaves it to the Panel.
+ const shell = await readFile(new URL('../views/WebShell.vue', import.meta.url), 'utf8')
+ 
+-test('the shell asks for the answers once, next to the notices that share the status button, and not inside the Panel', () => {
+-  assert.match(shell, /import \{[^}]*useFeedbackReplies[^}]*\} from 'foundation-ui\/vue'/)
+-  assert.equal((shell.match(/useFeedbackReplies\(/g) || []).length, 1, 'asked from one place')
+-  assert.match(shell, /if \(!embedded\) useFeedbackReplies\(\{ locale: uiLocale \}\)/)
+-  assert.ok(shell.indexOf('useSystemNotices({') < shell.indexOf('useFeedbackReplies({'), 'after the component notices')
++test('the shell never polls for remote feedback replies', () => {
++  assert.doesNotMatch(shell, /useFeedbackReplies/)
+   assert.match(shell, /<DevReportHost v-if="!embedded" :locale="String\(uiLocale\)" \/>/, 'the sheet of an answer is drawn by the host of the feedback panel')
+   assert.match(shell, /<MStatusBell /, 'the bell is on this page')
+ })
+diff --git a/src_assets/common/assets/web/tests/feedbackSend.test.js b/src_assets/common/assets/web/tests/feedbackSend.test.js
+index 30dd1bf..f7e7657 100644
+--- a/src_assets/common/assets/web/tests/feedbackSend.test.js
++++ b/src_assets/common/assets/web/tests/feedbackSend.test.js
+@@ -11,7 +11,7 @@ test('the Web UI mounts the one report surface outside an embedded frame, with t
+   const shell = read('views/WebShell.vue')
+   assert.match(shell, /<MErrorHost v-if="!embedded"[^\n]*:open-url=/)
+   assert.match(shell, /logs: String\(recentLogText\.value \|\| ''\)\.split\('\\n'\)\.slice\(-40\)\.join\('\\n'\)/)
+-  assert.match(shell, /startAutoReport\(\{ context: errorContext \}\); void refreshLogs\(\)/)
++  assert.doesNotMatch(shell, /startAutoReport/)
+ })
+ 
+ test('Troubleshooting is the shared diagnostics page: its feedback row sends through MErrorHost, there is no private path', () => {
+diff --git a/src_assets/common/assets/web/tests/knownEnv.test.js b/src_assets/common/assets/web/tests/knownEnv.test.js
+index 7c0060a..d32f06c 100644
+--- a/src_assets/common/assets/web/tests/knownEnv.test.js
++++ b/src_assets/common/assets/web/tests/knownEnv.test.js
+@@ -4,11 +4,7 @@ import fs from 'node:fs'
+ 
+ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+ 
+-test('a known limit of the machine is an error event of severity warning with a category and a code only, and only after consent; the automatic report starts in the shell', () => {
+-  // the listeners and the sender are the library's (foundation-ui/telemetry events.js, tested there); the page wires them to the host
+-  const telemetry = read('../config/telemetry.js')
+-  assert.match(telemetry, /import \{ createEventSender, installEventListeners, setReportTransport \} from 'foundation-ui\/telemetry'/)
+-  assert.match(telemetry, /installEventListeners\(sender\)/)
+-  assert.match(telemetry, /\/api\/telemetry\/events/)
+-  assert.match(read('../views/WebShell.vue'), /startAutoReport\(\{ context: errorContext \}\)/)
++test('no automatic reporter or event listeners in the web shell', () => {
++  assert.doesNotMatch(read('../config/telemetry.js'), /createEventSender|installEventListeners|setReportTransport|telemetry\/events/)
++  assert.doesNotMatch(read('../views/WebShell.vue'), /startAutoReport/)
+ })
+diff --git a/src_assets/common/assets/web/tests/settingDefaults.test.js b/src_assets/common/assets/web/tests/settingDefaults.test.js
+index 45827b0..ca68b1a 100644
+--- a/src_assets/common/assets/web/tests/settingDefaults.test.js
++++ b/src_assets/common/assets/web/tests/settingDefaults.test.js
+@@ -95,8 +95,8 @@ const HOST_DEFAULTS = Object.freeze({
+   input_activity_boost: true, input_activity_boost_fps: 60, input_activity_boost_window_ms: 150, downscaling_quality: 'balanced',
+   vaapi_strict_rc_buffer: false, max_log_size_mb: 50, restore_log: false, fs_host_icon: null,
+   client_gamepad_override: true, clipboard_sync: true,
+-  client_fingerprint_remote_rules: true, client_fingerprint_rules_url: null, client_fingerprint_rules_refresh_hours: 24, client_fingerprint_rules_certificate: null,
+-  network_external_check: true, network_external_endpoint: null, network_bypass_proxy: true, stun_servers: null,
++  client_fingerprint_remote_rules: false, client_fingerprint_rules_url: null, client_fingerprint_rules_refresh_hours: 24, client_fingerprint_rules_certificate: null,
++  network_external_check: false, network_external_endpoint: null, network_bypass_proxy: true, stun_servers: "none",
+ })
+ 
+ const normalize = (value) => {
+diff --git a/src_assets/common/assets/web/tests/telemetry.test.js b/src_assets/common/assets/web/tests/telemetry.test.js
+index fe59234..63ea43d 100644
+--- a/src_assets/common/assets/web/tests/telemetry.test.js
++++ b/src_assets/common/assets/web/tests/telemetry.test.js
+@@ -7,9 +7,6 @@ import { fileURLToPath } from 'node:url'
+ const here = path.dirname(fileURLToPath(import.meta.url))
+ const read = (p) => fs.readFileSync(path.join(here, '..', p), 'utf8')
+ 
+-// What the Web UI sends goes to the host it is served from (POST /api/telemetry/events); no script of a third party is loaded (docs/privacy_telemetry.md).
+-// The sender queues a page view after two animation frames (foundation-ui, telemetry/events.js). The stub keeps the callbacks
+-// and `settle` runs them: no clock decides whether the event is there, so a slow runner cannot lose it.
+ let frameCallbacks = []
+ const withBrowser = async (run, { stored = {} } = {}) => {
+   frameCallbacks = []
+@@ -34,56 +31,17 @@ const settle = async () => {
+ }
+ const mod = async () => import(`../config/telemetry.js?${Math.random()}`)
+ 
+-test('events go to the host in the contract shape, never to a Google host', async () => {
+-  await withBrowser(async (calls) => {
+-    const { trackEvents, flushTelemetry, setTelemetryContext } = await mod()
+-    setTelemetryContext({ version: '5.2.0.1112.杂鱼' })
+-    trackEvents.appStart()
+-    trackEvents.userAction('apps_saved', { count: 3, name: 'My Secret Game' })
+-    trackEvents.errorOccurred('config_save', 'failed at C:\\Users\\Alice\\x.json for 192.0.2.5')
+-    trackEvents.pageView('display-modes')
+-    await settle()
+-    await flushTelemetry()
+-    assert.equal(calls.length, 1)
+-    assert.equal(calls[0].url, '/api/telemetry/events')
+-    assert.equal(calls[0].options.method, 'POST')
+-    const { product, version, events } = calls[0].body
+-    assert.equal(product, 'web'); assert.equal(version, '5.2.0.1112.杂鱼')
+-    const by = (name) => events.filter((e) => e.name === name)
+-    assert.equal(by('app_start')[0].kind, 'usage'); assert.equal(by('app_start')[0].props.cold, true); assert.ok(Number.isInteger(by('app_start')[0].props.start_ms))
+-    assert.deepEqual(by('feature_used')[0].props, { feature: 'web.apps_saved' }, 'a fixed word, no count, no name')
+-    const error = by('error')[0]
+-    assert.equal(error.kind, 'error'); assert.equal(error.props.component, 'web'); assert.equal(error.props.code, 'config_save')
+-    assert.equal('message' in error.props, false, 'an error event has no text')
+-    assert.doesNotMatch(JSON.stringify(calls[0].body), /Alice|192\.168/)
+-    const page = by('panel_page')[0]
+-    assert.equal(page.kind, 'experience'); assert.equal(page.props.page, 'display-modes'); assert.ok(Number.isInteger(page.props.time_to_content_ms))
+-    assert.doesNotMatch(JSON.stringify(calls[0].body), /Secret Game|gtag|firebase|google/i)
+-  })
+-})
+-
+-test('usage statistics off: no usage or experience event is queued, an error still is; error reports off: the other way round', async () => {
+-  await withBrowser(async (calls) => {
+-    const { trackEvents, flushTelemetry } = await mod()
+-    trackEvents.userAction('x'); trackEvents.appStart(); trackEvents.pageView('home')
+-    trackEvents.errorOccurred('boom', 'text')
+-    await settle()
+-    await flushTelemetry()
+-    assert.deepEqual(calls[0].body.events.map((e) => e.name), ['error'])
+-  }, { stored: { 'foundation-ui.telemetry.consent': 'off', 'foundation-ui.telemetry.errors': 'on' } })
+-  await withBrowser(async (calls) => {
+-    const { trackEvents, flushTelemetry } = await mod()
+-    trackEvents.errorOccurred('boom', 'text'); trackEvents.userAction('y')
+-    await flushTelemetry()
+-    assert.deepEqual(calls[0].body.events.map((e) => e.name), ['feature_used'])
+-  }, { stored: { 'foundation-ui.telemetry.errors': 'off' } })
+-  await withBrowser(async (calls) => {
+-    const { trackEvents, flushTelemetry } = await mod()
+-    trackEvents.errorOccurred('boom', 'text'); trackEvents.userAction('y'); trackEvents.pageView('home')
+-    await settle()
+-    await flushTelemetry()
+-    assert.equal(calls.length, 0, 'both off: nothing is requested')
+-  }, { stored: { 'foundation-ui.telemetry.errors': 'off', 'foundation-ui.telemetry.consent': 'off' } })
++test('events and errors stay off even with inherited opt-in settings', async () => {
++  for (const value of ['on', 'off', 'ask']) {
++    await withBrowser(async (calls) => {
++      const { trackEvents, flushTelemetry, setTelemetryContext } = await mod()
++      setTelemetryContext({ version: '1.0.0', embedded: false })
++      for (const fn of Object.values(trackEvents)) fn('test', 'example')
++      await settle()
++      await flushTelemetry()
++      assert.deepEqual(calls, [])
++    }, { stored: { 'foundation-ui.telemetry.consent': value, 'foundation-ui.telemetry.errors': value } })
++  }
+ })
+ 
+ test('an embedded page (inside the control panel, which counts for itself) sends nothing', async () => {
+@@ -133,10 +91,6 @@ test('the shell tells the sender its version and that it is embedded, and starts
+   assert.match(shell, /from '\.\.\/config\/telemetry\.js'/)
+ })
+ 
+-test('no page asks about usage statistics: the shell reads the choice from the host, the welcome page has no question, and 关于 › 隐私 changes it', () => {
+-  const shell = read('views/WebShell.vue')
+-  assert.match(shell, /useTelemetryConsent/); assert.doesNotMatch(shell, /MTelemetryConsent|askWhenQuiet|consentOpen/); assert.match(shell, /await telemetry\.refresh\(\) \}\)/)
+-  const welcome = read('views/Welcome.vue')
+-  assert.doesNotMatch(welcome, /useTelemetryConsent|setConsent|consentShow|consent:/); assert.match(welcome, /buildGuideSteps\(\{ skip: \['update'\] \}\)/)
+-  assert.match(read('views/About.vue'), /:consent="telemetry \? telemetry\.consent\.value : ''"/)
++test('About never offers to enable the disabled sender', () => {
++  assert.doesNotMatch(read('views/About.vue'), /:consent=|:errors=|telemetry\/preview/)
+ })
+diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
+index 52ebcfb..35ac359 100644
+--- a/src_assets/common/assets/web/tests/useVersion.test.js
++++ b/src_assets/common/assets/web/tests/useVersion.test.js
+@@ -31,7 +31,7 @@ test('version check reports ready and skips prerelease requests when disabled',
+   }
+ 
+   const state = useVersion()
+-  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
++  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
+ 
+   assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
+   assert.equal(state.loading.value, false)
+@@ -55,7 +55,7 @@ test('version check loads prereleases only when subscribed', async (t) => {
+   }
+ 
+   const state = useVersion()
+-  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: 'true' })
++  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: 'true' }, true)
+ 
+   assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
+   assert.equal(state.preReleaseBuildAvailable.value, true)
+@@ -72,7 +72,7 @@ test('version check renders release Markdown with GFM line breaks', async (t) =>
+     createResponse(createRelease('v2.0.0', false, '## Highlights\r\nFirst line\r\nSecond line'))
+ 
+   const state = useVersion()
+-  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
++  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
+ 
+   assert.match(state.parsedStableBody.value, /<h2>Highlights<\/h2>/)
+   assert.match(state.parsedStableBody.value, /First line<br>Second line/)
+@@ -90,7 +90,7 @@ test('version check reports an error instead of treating a failed request as lat
+   console.error = () => {}
+ 
+   const state = useVersion()
+-  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
++  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
+ 
+   assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.ERROR)
+   assert.equal(state.loading.value, false)
+@@ -115,19 +115,19 @@ function hostWith(t, { stable, build }) {
+ test('dirty comes from /api/version only, never from the version string (.杂鱼 is on every CI release)', async (t) => {
+   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+   const clean = useVersion()
+-  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
++  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
+   assert.equal(clean.buildVersionIsDirty.value, false)
+ 
+   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: true } })
+   const dirty = useVersion()
+-  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false })
++  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false }, true)
+   assert.equal(dirty.buildVersionIsDirty.value, true)
+ })
+ 
+ test('a host without /api/version is not dirty and the version check still succeeds', async (t) => {
+   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: null })
+   const state = useVersion()
+-  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
++  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
+   assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
+   assert.equal(state.buildVersionIsDirty.value, false)
+ })
+@@ -135,19 +135,19 @@ test('a host without /api/version is not dirty and the version check still succe
+ test('a build newer than the stable release is a pre-release; the same build with another suffix or padding is not', async (t) => {
+   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+   const newer = useVersion()
+-  await newer.fetchVersions({ version: '2026.1112.025657.970e0298b', notify_pre_releases: false })
++  await newer.fetchVersions({ version: '2026.1112.025657.970e0298b', notify_pre_releases: false }, true)
+   assert.equal(newer.installedVersionNotStable.value, true)
+   assert.equal(newer.stableBuildAvailable.value, false)
+ 
+   for (const installed of ['2026.1103.021122', '2026.1103.021122.杂鱼', '2026.1103.21122.970e0298b', 'manual-20261103-021122-dev']) {
+     const same = useVersion()
+-    await same.fetchVersions({ version: installed, notify_pre_releases: false })
++    await same.fetchVersions({ version: installed, notify_pre_releases: false }, true)
+     assert.equal(same.installedVersionNotStable.value, false, installed)
+     assert.equal(same.stableBuildAvailable.value, false, installed)
+   }
+ 
+   const older = useVersion()
+-  await older.fetchVersions({ version: '2026.1031.121458.杂鱼', notify_pre_releases: false })
++  await older.fetchVersions({ version: '2026.1031.121458.杂鱼', notify_pre_releases: false }, true)
+   assert.equal(older.installedVersionNotStable.value, false)
+   assert.equal(older.stableBuildAvailable.value, true)
+ })
+@@ -156,8 +156,19 @@ test('a manual build with no date, or an unreadable version, is never an update
+   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+   for (const installed of ['manual-latest', 'Unknown']) {
+     const state = useVersion()
+-    await state.fetchVersions({ version: installed, notify_pre_releases: false })
++    await state.fetchVersions({ version: installed, notify_pre_releases: false }, true)
+     assert.equal(state.stableBuildAvailable.value, false, installed)
+     assert.equal(state.installedVersionNotStable.value, false, installed)
+   }
+ })
++
++test('opening the page only reads the local build, even with prereleases on', async (t) => {
++  const original = globalThis.fetch
++  t.after(() => { globalThis.fetch = original })
++  const calls = []
++  globalThis.fetch = async (url) => { calls.push(String(url)); return createResponse({ dirty: false }) }
++  const state = useVersion()
++  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: true })
++  assert.deepEqual(calls, ['/api/version'])
++  assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.IDLE)
++})
+diff --git a/src_assets/common/assets/web/views/About.vue b/src_assets/common/assets/web/views/About.vue
+index 9a8fb25..9a6bf97 100644
+--- a/src_assets/common/assets/web/views/About.vue
++++ b/src_assets/common/assets/web/views/About.vue
+@@ -8,13 +8,8 @@
+       :sponsors="SPONSORS"
+       :locale="String(locale)"
+       :on-refresh="refreshAnnouncements"
+-      :consent="telemetry ? telemetry.consent.value : ''"
+-      :errors="telemetry ? telemetry.errors.value : ''"
+-      :preview-loader="loadTelemetryPreview"
+       :update-channel="updateChannel"
+       @channel-change="onChannel"
+-      @consent="(v) => telemetry?.answer(v)"
+-      @errors="(v) => telemetry?.setErrors(v)"
+       @check="onCheck"
+       @open-update="sheet = true"
+       @open="open"
+@@ -55,10 +50,8 @@ import { apiJson } from '../utils/apiFetch.js'
+ const { locale } = useI18n()
+ const update = useUpdateStatus()
+ const refreshAnnouncements = inject('announcementsRefresh', null)
+-const telemetry = inject('telemetryConsent', null)
+ const shell = inject('webShell', null)
+ // 隐私 › 查看将发送的内容: the records the host would send next, with the fields every batch carries
+-const loadTelemetryPreview = () => apiJson('/api/telemetry/preview')
+ // the tile of 软件更新 on 帮助与关于 opens this page with the update sheet open (`openUpdate`); the ordinary way in leaves it closed
+ const props = defineProps({ params: { type: Object, default: null } })
+ const sheet = ref(!!props.params?.openUpdate)
+diff --git a/src_assets/common/assets/web/views/Home.vue b/src_assets/common/assets/web/views/Home.vue
+index 76077ad..cb7991c 100644
+--- a/src_assets/common/assets/web/views/Home.vue
++++ b/src_assets/common/assets/web/views/Home.vue
+@@ -39,7 +39,7 @@
+       :stable-build-available="stableBuildAvailable"
+       :pre-release-build-available="preReleaseBuildAvailable"
+       :build-version-is-dirty="buildVersionIsDirty"
+-      @retry="fetchVersions(hostConfig)"
++      @retry="fetchVersions(hostConfig, true)"
+     />
+     <MAnnouncementSheet v-if="showAnnouncements" v-model="announceOpen" :items="announcements.list.value" :title="homeTexts(locale).annTitle" :texts="announceTexts" :close-label="$t('_common.close')" @dismiss="announcements.dismiss" @open-url="openExternalUrl" />
+     <MSupportSheet v-if="showSponsors" v-model="sponsorSheet" :title="$t('home.dash.sponsor')" :sections="supportSections" :close-label="$t('_common.close')" @open="onSupportOpen" />
+diff --git a/src_assets/common/assets/web/views/WebShell.vue b/src_assets/common/assets/web/views/WebShell.vue
+index 007e9f7..23666f9 100644
+--- a/src_assets/common/assets/web/views/WebShell.vue
++++ b/src_assets/common/assets/web/views/WebShell.vue
+@@ -74,7 +74,7 @@ import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h,
+ import { useI18n } from 'vue-i18n'
+ import QRCode from 'qrcode'
+ import { trackEvents, setTelemetryContext } from '../config/telemetry.js'
+-import { answerRedactRequests, announcementTexts, feedbackTexts, isCompactNav, MSheet, MFeedbackButton, openFeedbackHere, homeTexts, MContextProvider, useTelemetryConsent, MErrorHost, installErrorHandlers, setErrorContext, startAutoReport, MPageLoading, useNotify, useSystemNotices, useFeedbackReplies, MStatusBell, MPage, MGroup, MItem, MSection, MIcon, MBrand, MCaption, MCaptionVersion, MCaptionBack, MBackChip, useCaptionRoom, createJumpHistory, useBackVariant, showsButton, showsChip, captionTexts, MCoachMarks, MPairPrompt, MPinHost, pinSpecForPage, pinTexts, pinToHome, isPinnedOnHome, createPairingPending, MSnackbar, connectTexts, useConnectDialog, MUnifiedSearch, useUnifiedSearch, requestPageFilter, searchTexts, actionDocs, settingDocs, clientDocs, appDocs, tileDocs, addTileToHome, MHostOffline, useHostConnection, MButton, MContextMenu, MNavList, MScene, resetTexts, aboutTexts, latencyClockTexts, statusTexts, networkOverviewTexts, doctorTexts, testToolTexts, createNav, useAnnouncements, MAnnouncementButton, MAnnouncementPopup, ackedAt, useAppearance, useSettingsList, useErrors, useDeveloperMode, DevReportHost, registerDevReport } from 'foundation-ui/vue'
++import { answerRedactRequests, announcementTexts, feedbackTexts, isCompactNav, MSheet, MFeedbackButton, openFeedbackHere, homeTexts, MContextProvider, useTelemetryConsent, MErrorHost, installErrorHandlers, setErrorContext, MPageLoading, useNotify, useSystemNotices, MStatusBell, MPage, MGroup, MItem, MSection, MIcon, MBrand, MCaption, MCaptionVersion, MCaptionBack, MBackChip, useCaptionRoom, createJumpHistory, useBackVariant, showsButton, showsChip, captionTexts, MCoachMarks, MPairPrompt, MPinHost, pinSpecForPage, pinTexts, pinToHome, isPinnedOnHome, createPairingPending, MSnackbar, connectTexts, useConnectDialog, MUnifiedSearch, useUnifiedSearch, requestPageFilter, searchTexts, actionDocs, settingDocs, clientDocs, appDocs, tileDocs, addTileToHome, MHostOffline, useHostConnection, MButton, MContextMenu, MNavList, MScene, resetTexts, aboutTexts, latencyClockTexts, statusTexts, networkOverviewTexts, doctorTexts, testToolTexts, createNav, useAnnouncements, MAnnouncementButton, MAnnouncementPopup, ackedAt, useAppearance, useSettingsList, useErrors, useDeveloperMode, DevReportHost, registerDevReport } from 'foundation-ui/vue'
+ import { afterCheck, afterOpened, noticeView, readNotice, writeNotice } from 'foundation-ui/update'
+ import { SEARCH_INDEX } from '../config/settingsData/index.js'
+ import { categoryOfRow, labelOf, parseSettingsHash, rowIdOf, settingsHash } from 'foundation-ui/settings/index.js'
+@@ -363,7 +363,7 @@ const refreshLogs = async () => {
+ }
+ const shellApp = getCurrentInstance()?.appContext.app
+ // in the Panel's frame: the page around it asks for the marked boxes before it takes a screenshot (rectangles only)
+-onMounted(async () => { if (embedded) { answerRedactRequests(); return }; removeErrorHandlers = installErrorHandlers({ app: shellApp }); startAutoReport({ context: errorContext }); void refreshLogs(); await telemetry.refresh() })
++onMounted(async () => { if (embedded) { answerRedactRequests(); return }; removeErrorHandlers = installErrorHandlers({ app: shellApp }); void refreshLogs(); await telemetry.refresh() })
+ onBeforeUnmount(() => removeErrorHandlers?.())
+ // A page action that the list pane's button asks for ('pair', 'addApp'); the page takes it and clears it.
+ const pending = ref('')
+@@ -444,7 +444,7 @@ useSystemNotices({
+   update: () => ({ state: update.available.value ? 'available' : '', next: '' }),
+ })
+ // the developers' answers to the feedback this page sent go to the same status button (the sheet of an answer is drawn by DevReportHost); a frame embedded in the Panel leaves it to the Panel
+-if (!embedded) useFeedbackReplies({ locale: uiLocale })
++
+ const railItems = computed(() => RAIL.map((r) => ({ ...r, label: t(r.label), ...(r.id === 'overview' && announcementsUnread.value ? { badge: announcementsUnread.value } : {}), ...(r.id === 'help' && notice.value.dot ? { badge: 'dot' } : {}) })))
+ // the bottom bar: four destinations with their full labels, the four settings categories behind one
+ const BAR_GROUP = { overview: 'overview', stream: 'stream', config: 'settings-hub', input: 'settings-hub', audio: 'settings-hub', display: 'settings-hub', system: 'settings-hub', help: 'help' }
+diff --git a/tools/sparxie-launch/Program.cs b/tools/sparxie-launch/Program.cs
+index 359a183..5a9c200 100644
+--- a/tools/sparxie-launch/Program.cs
++++ b/tools/sparxie-launch/Program.cs
+@@ -6,10 +6,6 @@ internal static class Program
+     {
+         var exeDirectory = AppContext.BaseDirectory;
+         string? Env(string name) => Environment.GetEnvironmentVariable(name);
+-        // crash reports first, so a failure of anything below leaves one (CrashReport.cs)
+-        CrashReport.Install(exeDirectory, Env);
+-        CrashReport.RunTestSwitch(exeDirectory, Env);
+-        CrashReport.StartUploader(exeDirectory, Env);
+         using var log = RunLog.Open(RunLog.CandidateDirectories(exeDirectory, Env));
+         try
+         {

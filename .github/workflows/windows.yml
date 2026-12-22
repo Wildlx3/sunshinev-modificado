@@ -1,0 +1,104 @@
+name: Sunshine privado para Windows x64
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['*.patch', UPSTREAM, apply.py, '.github/workflows/windows.yml']
+permissions:
+  contents: read
+concurrency:
+  group: sunshine-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  portable:
+    runs-on: windows-latest
+    timeout-minutes: 210
+    env:
+      TOOLCHAIN: clang
+    steps:
+      - name: Mantener finales de línea originales
+        run: git config --global core.autocrlf false
+      - name: Obtener los parches
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Preparar el código original y su biblioteca Vue
+        shell: bash
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sunshine-patches"
+          mkdir -p "$dir"
+          cp UPSTREAM *.patch apply.py "$dir/"
+          sha=$(cat UPSTREAM)
+          [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+          echo "Foundation Sunshine $sha" >> "$GITHUB_STEP_SUMMARY"
+          git fetch --no-tags --depth=1 https://github.com/AlkaidLab/foundation-sunshine.git "$sha"
+          git checkout --detach FETCH_HEAD
+          git remote set-url origin https://github.com/AlkaidLab/foundation-sunshine.git
+          ui=$(tr -d '\r\n' < scripts/ci/foundation-ui.sha)
+          [[ "$ui" =~ ^[0-9a-f]{40}$ ]]
+          git init -q ../ds5-ui-m3e
+          git -C ../ds5-ui-m3e fetch --no-tags --depth=1 https://github.com/AlkaidLab/foundation-ui.git "$ui"
+          git -C ../ds5-ui-m3e checkout --detach FETCH_HEAD
+          python "$dir/apply.py"
+          # Usar la acción de compilación original sin modificar la configuración de Defender.
+          sed -i '/Add-MpPreference/d' .github/actions/windows-toolchain/action.yml
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .node-version
+          cache: npm
+      - name: Probar y compilar la interfaz web original
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          npm ci --prefix ../ds5-ui-m3e
+          npm ci
+          npm run lint:webui
+          npm run test:webui
+          New-Item -ItemType Directory -Force -Path build | Out-Null
+          $env:SUNSHINE_SOURCE_ASSETS_DIR = "$env:GITHUB_WORKSPACE\src_assets"
+          $env:SUNSHINE_ASSETS_DIR = "$env:GITHUB_WORKSPACE\build"
+          npm run build
+          if (!(Test-Path build/assets/web/index.html)) { throw 'Falta la web' }
+      - name: Descargar submódulos de Windows
+        shell: bash
+        run: bash scripts/ci/init-submodules.sh windows
+      - name: Instalar MSYS2 y Clang
+        uses: ./.github/actions/windows-toolchain
+        with:
+          toolchain: clang
+      - name: Compilar el host C++ con la bandeja integrada
+        shell: msys2 {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:/c/Program Files/dotnet"
+          export SUNSHINE_BUILD_COMMIT="$(git rev-parse HEAD)"
+          export SUNSHINE_BUILD_BRANCH=master
+          export SUNSHINE_BUILD_CHANNEL=dev
+          export SUNSHINE_BUILD_BUILDER=ci
+          cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
+            -DSUNSHINE_PRECOMPILED_HEADERS=ON -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF \
+            -DSUNSHINE_ENABLE_TRAY=ON -DSUNSHINE_ENABLE_LEGACY_TRAY=ON \
+            -DFETCH_GUI=OFF -DSUNSHINE_PREFER_LOCAL_GUI=OFF -DSUNSHINE_RTX_HDR=OFF \
+            -DBUILD_WEB_UI=OFF -DSUNSHINE_ASSETS_DIR=assets -DDRIVER_DEPS_REQUIRED=OFF
+          ninja -C build -j 3
+          cd build
+          cpack -G ZIP --config ./CPackConfig.cmake -D CPACK_STRIP_FILES=ON
+      - name: Comprobar el contenido del ZIP
+        shell: pwsh
+        run: |
+          $files = tar -tf build/cpack_artifacts/Sunshine.zip
+          if (!($files -match '(^|/)sunshine\.exe$') -or !($files -match 'assets/web/index\.html')) { throw 'Paquete incompleto' }
+          if ($files -match 'sunshine-gui\.exe$') { throw 'Se incluyó el panel externo' }
+          (Get-FileHash build/cpack_artifacts/Sunshine.zip).Hash >> $env:GITHUB_STEP_SUMMARY
+      - name: Guardar Sunshine portable
+        uses: actions/upload-artifact@v7
+        with:
+          name: Sunshine-privado-Windows-x64
+          path: build/cpack_artifacts/Sunshine.zip
+          if-no-files-found: error
+          compression-level: 0

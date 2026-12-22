@@ -1,9 +1,17 @@
 name: Sunshine privado para Windows x64
 on:
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: Publicar EternalSunshine 1.0.0 como versión estable en GitHub Releases
+        required: false
+        default: false
+        type: boolean
   push:
     branches: [main]
     paths: ['*.patch', UPSTREAM, apply.py, '.github/workflows/windows.yml']
+env:
+  PATCH_VERSION: '1.0.0'
 permissions:
   contents: read
 concurrency:
@@ -29,6 +37,7 @@ jobs:
           dir="$RUNNER_TEMP/sunshine-patches"
           mkdir -p "$dir"
           cp UPSTREAM *.patch apply.py .github/workflows/windows.yml "$dir/"
+          echo "EternalSunshine $PATCH_VERSION · Estable" >> "$GITHUB_STEP_SUMMARY"
           sha=$(cat UPSTREAM)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "Foundation Sunshine $sha" >> "$GITHUB_STEP_SUMMARY"
@@ -46,6 +55,9 @@ jobs:
           git -C ../foundation-panel fetch --no-tags --depth=1 https://github.com/AlkaidLab/foundation-panel.git "$panel"
           git -C ../foundation-panel checkout --detach FETCH_HEAD
           python "$dir/apply.py"
+          grep -Fq "const PATCH_VERSION: &str = \"$PATCH_VERSION\";" ../foundation-panel/src-tauri/src/update.rs
+          grep -Fq "Parche de EternalSunshine $PATCH_VERSION" ../ds5-ui-m3e/src/vue/MAbout.vue
+          grep -Fq "new SunshineVersion(null, '$PATCH_VERSION')" src_assets/common/assets/web/composables/useVersion.js
           # Usar la acción de compilación original sin modificar la configuración de Defender.
           sed -i '/Add-MpPreference/d' .github/actions/windows-toolchain/action.yml
       - uses: actions/setup-node@v7
@@ -76,9 +88,9 @@ jobs:
           cd ../foundation-panel
           npm ci --no-audit --no-fund
           git apply --directory=node_modules/foundation-ui "$RUNNER_TEMP/sunshine-patches/foundation-ui.patch"
-          for file in src/vue/{useAnnouncements.js,useTelemetryConsent.js,MGuideFlow.vue,useReleaseAssets.js,MConnectPanel.vue} src/settings/meta.js; do
+          while IFS= read -r file; do
             cmp "../ds5-ui-m3e/$file" "node_modules/foundation-ui/$file"
-          done
+          done < <(git -C ../ds5-ui-m3e diff --name-only HEAD -- src)
           sprite="$RUNNER_TEMP/panel-sprite.webp"
           if curl --proto '=https' -fsSL --max-time 30 --retry 2 https://assets.alkaidlab.com/toolbar-spritesheet.webp -o "$sprite" &&
              echo "50ace93940fb9c3c13ce8e6cba907cc4307174556d3c16e1579d31d2435cc667  $sprite" | sha256sum -c -; then
@@ -285,3 +297,35 @@ jobs:
           path: build/cpack_artifacts/Sunshine.zip
           if-no-files-found: error
           compression-level: 0
+
+  release:
+    name: Publicar EternalSunshine estable
+    if: github.event_name == 'workflow_dispatch' && inputs.publish_release && github.ref == 'refs/heads/main'
+    needs: portable
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Descargar el ZIP verificado y publicar sin sustituir versiones previas
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="v$PATCH_VERSION"
+          if gh release view "$tag" >/dev/null 2>&1 || gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>&1; then
+            echo "::error::La versión $tag o su etiqueta ya existe. No se sobrescribirá."
+            exit 1
+          fi
+          gh run download "$GITHUB_RUN_ID" --name Sunshine-privado-Windows-x64 --dir package
+          file="EternalSunshine-$PATCH_VERSION-Windows-x64.zip"
+          mv package/Sunshine.zip "$file"
+          unzip -tq "$file"
+          sha256sum "$file" > "$file.sha256"
+          base=$(gh api "repos/$GH_REPO/contents/UPSTREAM?ref=$GITHUB_SHA" --jq .content | base64 --decode)
+          [[ "$base" =~ ^[0-9a-f]{40}$ ]]
+          gh release create "$tag" "$file" "$file.sha256" --target "$GITHUB_SHA" --latest \
+            --title "EternalSunshine $PATCH_VERSION" \
+            --notes "Parche de EternalSunshine $PATCH_VERSION · Estable · Windows x64 portable. Extrae el ZIP en una carpeta nueva. Base [Foundation Sunshine](https://github.com/AlkaidLab/foundation-sunshine/tree/$base)."

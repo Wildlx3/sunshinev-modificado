@@ -316,6 +316,18 @@ index e682d54..2a4330f 100644
    }
  
    void
+diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
+index dd788fe..f70c431 100644
+--- a/src_assets/common/assets/web/components/common/VersionCard.vue
++++ b/src_assets/common/assets/web/components/common/VersionCard.vue
+@@ -27,6 +27,7 @@
+       <MSeg v-if="updates.length > 1" :model-value="selected" block :options="channelOptions" :label="$t('index.check_updates')" @update:model-value="pickChannel" />
+     </template>
+     <template #notice>
++      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalSunshine 1.0.0 · GitHub Releases</a>
+       <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
+       <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
+     </template>
 diff --git a/src_assets/common/assets/web/composables/useConfig.js b/src_assets/common/assets/web/composables/useConfig.js
 index 027cde8..8da81e6 100644
 --- a/src_assets/common/assets/web/composables/useConfig.js
@@ -339,7 +351,7 @@ index 027cde8..8da81e6 100644
      },
    },
 diff --git a/src_assets/common/assets/web/composables/useUpdateStatus.js b/src_assets/common/assets/web/composables/useUpdateStatus.js
-index 9afc353..495d5cb 100644
+index 9afc353..e430bca 100644
 --- a/src_assets/common/assets/web/composables/useUpdateStatus.js
 +++ b/src_assets/common/assets/web/composables/useUpdateStatus.js
 @@ -15,7 +15,7 @@ const build = () => {
@@ -351,8 +363,45 @@ index 9afc353..495d5cb 100644
      if (v.versionCheckStatus.value === VERSION_CHECK_STATUS.READY) checkedAt.value = Date.now()
    }
    // A check that is already running is joined; `force` asks the host for its configuration again (the pre-release choice may have changed).
+@@ -44,35 +44,7 @@ const build = () => {
+   // whole configuration back), then the check runs again with the new choice. Resolves false (and shows the host's choice) when it was not saved.
+   // Saves run one after another in the order they were asked (each reads the configuration and writes it back, so two at once would lose one), and
+   // a failed save goes back to the value the host last had, not to what the page showed when that call began.
+-  let saved = null
+-  let waiting = 0
+-  let queue = Promise.resolve()
+-  const setPreReleases = (on) => {
+-    if (saved === null) saved = v.notifyPreReleases.value
+-    v.notifyPreReleases.value = on
+-    waiting += 1
+-    const save = async () => {
+-      try {
+-        const current = await apiJson('/api/config')
+-        current.notify_pre_releases = on
+-        const result = await apiJson('/api/config', { method: 'POST', body: current })
+-        if (!(result?.status === true || result?.status === 'true')) throw new Error(result?.error || 'not saved')
+-        saved = on
+-        await check(true)
+-        return true
+-      } catch (error) {
+-        console.error('Saving the update channel failed:', error)
+-        // a later save in the queue shows its own choice; the last one shows what the host has
+-        if (waiting === 1) v.notifyPreReleases.value = saved
+-        return false
+-      } finally {
+-        waiting -= 1
+-      }
+-    }
+-    const result = queue.then(save)
+-    queue = result
+-    return result
+-  }
++  const setPreReleases = async (on) => !on
+   return { ...v, check, ensure, state, available, nextVersion, channel, checkedAt, setPreReleases }
+ }
+ 
 diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
-index b3e9492..ab6c9ad 100644
+index b3e9492..30d13c0 100644
 --- a/src_assets/common/assets/web/composables/useVersion.js
 +++ b/src_assets/common/assets/web/composables/useVersion.js
 @@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
@@ -360,11 +409,50 @@ index b3e9492..ab6c9ad 100644
  import { apiJson } from '../utils/apiFetch.js'
  
 -const GITHUB_API_BASE = 'https://api.github.com/repos/qiin2333/Sunshine/releases'
-+const GITHUB_API_BASE = 'https://api.github.com/repos/AlkaidLab/foundation-sunshine/releases'
++const GITHUB_API_BASE = 'https://api.github.com/repos/Wildlx3/sunshinev-modificado/releases'
  
  export const VERSION_CHECK_STATUS = Object.freeze({
    IDLE: 'idle',
-@@ -84,7 +84,7 @@ export function useVersion() {
+@@ -26,7 +26,7 @@ const parseMarkdown = (text) => {
+  * 安全获取 GitHub 数据
+  */
+ const fetchGitHub = async (url) => {
+-  const response = await fetch(url)
++  const response = await fetch(url, { signal: AbortSignal.timeout(10000), cache: 'no-store' })
+   if (!response.ok) {
+     throw new Error(`GitHub release request failed with status ${response.status}`)
+   }
+@@ -36,16 +36,6 @@ const fetchGitHub = async (url) => {
+ /**
+  * 将配置值转换为布尔值
+  */
+-const toBoolean = (value) => {
+-  if (typeof value === 'string') {
+-    return value.toLowerCase() === 'true'
+-  }
+-  return Boolean(value)
+-}
+-
+-/**
+- * 版本管理组合式函数
+- */
+ export function useVersion() {
+   const version = ref(null)
+   const githubVersion = ref(null)
+@@ -58,10 +48,8 @@ export function useVersion() {
+   const loading = computed(() => versionCheckStatus.value === VERSION_CHECK_STATUS.CHECKING)
+ 
+   // 计算属性
+-  // the installed build is newer than the newest stable release: a pre-release or a local build (versions compare by their date part only)
+-  const installedVersionNotStable = computed(() =>
+-    !!version.value && (githubVersion.value?.isLessThan(version.value) ?? false)
+-  )
++  // A newer local patch does not imply a beta build.
++  const installedVersionNotStable = computed(() => false)
+ 
+   const stableBuildAvailable = computed(() =>
+     githubVersion.value?.isGreater?.(version.value) ?? false
+@@ -84,14 +72,14 @@ export function useVersion() {
    /**
     * 获取版本信息
     */
@@ -373,18 +461,63 @@ index b3e9492..ab6c9ad 100644
      versionCheckStatus.value = VERSION_CHECK_STATUS.CHECKING
      githubVersion.value = null
      preReleaseVersion.value = null
-@@ -100,7 +100,10 @@ export function useVersion() {
+     
+     try {
+-      notifyPreReleases.value = toBoolean(config.notify_pre_releases)
+-      version.value = new SunshineVersion(null, config.version)
++      notifyPreReleases.value = false
++      version.value = new SunshineVersion(null, '1.0.0')
+       // the build record is a nicety: an older host without it, or a failed read, never fails the version check
+       try {
+         const record = await apiJson('/api/version')
+@@ -100,17 +88,13 @@ export function useVersion() {
          buildInfo.value = null
        }
        
 -      // 稳定版检查始终执行，预发布列表仅在用户订阅时请求
+-      const latestData = await fetchGitHub(`${GITHUB_API_BASE}/latest`)
+-      githubVersion.value = new SunshineVersion(latestData, null)
+-
+-      if (notifyPreReleases.value) {
+-        const releases = await fetchGitHub(GITHUB_API_BASE)
+-        const preRelease = releases.find((r) => r.prerelease)
+-        if (preRelease) {
+-          preReleaseVersion.value = new SunshineVersion(preRelease, null)
+-        }
 +      if (!remote) {
 +        versionCheckStatus.value = VERSION_CHECK_STATUS.IDLE
 +        return
-+      }
-       const latestData = await fetchGitHub(`${GITHUB_API_BASE}/latest`)
-       githubVersion.value = new SunshineVersion(latestData, null)
+       }
++      const latestData = await fetchGitHub(`${GITHUB_API_BASE}/latest`)
++      if (latestData.draft !== false || latestData.prerelease !== false || !/^v?(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(latestData.tag_name)) throw new Error('Expected a stable EternalSunshine release')
++      githubVersion.value = new SunshineVersion({ ...latestData, html_url: `https://github.com/Wildlx3/sunshinev-modificado/releases/tag/${latestData.tag_name}` }, null)
  
+       // 记录版本检查事件
+       if (githubVersion.value && version.value) {
+diff --git a/src_assets/common/assets/web/config/settingsData/aliases.js b/src_assets/common/assets/web/config/settingsData/aliases.js
+index b92d81f..1c74718 100644
+--- a/src_assets/common/assets/web/config/settingsData/aliases.js
++++ b/src_assets/common/assets/web/config/settingsData/aliases.js
+@@ -9,7 +9,6 @@ export const ALIASES = Object.freeze({
+   sunshine_name: ['主机名', '电脑名称', '计算机名', '设备名称', 'host name', 'computer name', 'pc name'],
+   sleep_mode: ['睡眠', '休眠', '待机', '唤醒', '电源', 'sleep', 'hibernate', 'standby', 'wake', 'power'],
+   pin_prompt: ['配对', '全屏', '输入 pin', 'pairing', 'pin', 'fullscreen', 'full screen', 'control panel'],
+-  notify_pre_releases: ['测试版', '预览版', '更新通知', 'beta', 'preview', 'update notification'],
+   system_tray: ['托盘图标', '任务栏图标', '系统托盘', 'tray icon', 'taskbar icon'],
+   stop_on_last_video_session: ['自动结束', '断开后关闭', '结束串流', '退出游戏', 'auto stop', 'end stream', 'quit after disconnect'],
+   launch_splash: ['启动画面', '开屏', '欢迎页', 'splash screen', 'intro', 'startup screen'],
+diff --git a/src_assets/common/assets/web/config/settingsData/searchIndex.js b/src_assets/common/assets/web/config/settingsData/searchIndex.js
+index f2080ee..c6ab1c9 100644
+--- a/src_assets/common/assets/web/config/settingsData/searchIndex.js
++++ b/src_assets/common/assets/web/config/settingsData/searchIndex.js
+@@ -7,7 +7,6 @@ export const SEARCH_INDEX = [
+   {"id":"locale","title":"config.locale","path":["tabs.general"],"icon":"settings","keywords":"locale 语言 英文 英语 英語 English Language English (UK) English (US) 简体中文 选择语言 繁體中文 語言 Deutsch Sprache Français Langue Español Idioma Italiano Lingua 日本語 言語 한국어 언어 Русский Язык Українська Мова Português Português (Brasil) Polski Język Svenska Språk Türkçe Dil Čeština Jazyk Български Език","route":"config","params":{"tab":"general","focus":"locale"}},
+   {"id":"sunshine_name","title":"config.sunshine_name","path":["tabs.general"],"icon":"settings","keywords":"sunshine_name sunshine name","route":"config","params":{"tab":"general","focus":"sunshine_name"}},
+   {"id":"sleep_mode","title":"config.sleep_mode","path":["tabs.general"],"icon":"settings","keywords":"sleep_mode sleep mode","route":"config","params":{"tab":"general","focus":"sleep_mode"}},
+-  {"id":"notify_pre_releases","title":"config.notify_pre_releases","path":["tabs.general"],"icon":"settings","keywords":"notify_pre_releases notify pre releases","route":"config","params":{"tab":"general","focus":"notify_pre_releases"}},
+   {"id":"pin_prompt","title":"config.pin_prompt","path":["tabs.general"],"icon":"settings","keywords":"pin_prompt pin prompt","route":"config","params":{"tab":"general","focus":"pin_prompt"}},
+   {"id":"system_tray","title":"config.system_tray","path":["tabs.general"],"icon":"settings","keywords":"system_tray system tray","route":"config","params":{"tab":"general","focus":"system_tray"}},
+   {"id":"stop_on_last_video_session","title":"config.stop_on_last_video_session","path":["tabs.general"],"icon":"settings","keywords":"stop_on_last_video_session stop on last video session","route":"config","params":{"tab":"general","focus":"stop_on_last_video_session"}},
 diff --git a/src_assets/common/assets/web/config/telemetry.js b/src_assets/common/assets/web/config/telemetry.js
 index b3c6d2c..4c84e03 100644
 --- a/src_assets/common/assets/web/config/telemetry.js
@@ -444,6 +577,18 @@ index b3c6d2c..4c84e03 100644
 -  versionChecked: () => {},
 -  gpuReported: () => {},
 -}
+diff --git a/src_assets/common/assets/web/configs/tabs/General.vue b/src_assets/common/assets/web/configs/tabs/General.vue
+index ed7f8a5..abef01c 100644
+--- a/src_assets/common/assets/web/configs/tabs/General.vue
++++ b/src_assets/common/assets/web/configs/tabs/General.vue
+@@ -77,7 +77,6 @@ const sleepModes = computed(() => [['0', 'suspend'], ['1', 'hibernate'], ['2', '
+ 
+     <MSection>
+       <MGroup>
+-        <CfgSwitch :config="config" k="notify_pre_releases" :on="true" :off="false" def="false" />
+         <CfgChoice :config="config" k="pin_prompt" def="fullscreen" :options="pinPrompts" />
+         <CfgSwitch v-if="!isEmbeddedGui" :config="config" k="system_tray" :on="true" :off="false" def="true" />
+         <CfgSwitch :config="config" k="stop_on_last_video_session" :on="true" :off="false" def="false" />
 diff --git a/src_assets/common/assets/web/configs/tabs/Network.vue b/src_assets/common/assets/web/configs/tabs/Network.vue
 index c7e84d3..27068a6 100644
 --- a/src_assets/common/assets/web/configs/tabs/Network.vue
@@ -505,6 +650,18 @@ index 26b6b91..30f7eb9 100644
 +  await releases.load(client.product)
 +  assert.equal(calls.length, 1)
 +})
+diff --git a/src_assets/common/assets/web/tests/configKeys.test.js b/src_assets/common/assets/web/tests/configKeys.test.js
+index d2ed4af..9ec4619 100644
+--- a/src_assets/common/assets/web/tests/configKeys.test.js
++++ b/src_assets/common/assets/web/tests/configKeys.test.js
+@@ -11,6 +11,7 @@ const { labelOf } = await import('foundation-ui/settings/provider.js')
+ // and by its key name), unless it has no control in the Web UI at all. The list below is those keys: none of them had a
+ // control in the original Web UI either (checked against the commit before the redesign), they are set in the config file.
+ const NO_CONTROL = Object.freeze({
++  notify_pre_releases: 'EternalSunshine only offers stable releases',
+   amd_ltr_frames: 'no control in the original UI',
+   generated_cover_style: 'chosen on the 应用程序 page (the style strip above the list), not on a settings page; the host takes the saved value at once',
+   clients: 'the paired clients are managed on the clients page, not a setting',
 diff --git a/src_assets/common/assets/web/tests/configSerialization.test.js b/src_assets/common/assets/web/tests/configSerialization.test.js
 index 8f30278..bbe846e 100644
 --- a/src_assets/common/assets/web/tests/configSerialization.test.js
@@ -518,8 +675,34 @@ index 8f30278..bbe846e 100644
  })
  
  test('toggling boolean switches back to initial values leaves no unsaved changes', async (t) => {
+diff --git a/src_assets/common/assets/web/tests/feedbackEntry.test.js b/src_assets/common/assets/web/tests/feedbackEntry.test.js
+index 95dfd62..4865332 100644
+--- a/src_assets/common/assets/web/tests/feedbackEntry.test.js
++++ b/src_assets/common/assets/web/tests/feedbackEntry.test.js
+@@ -7,16 +7,14 @@ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+ 
+ test('the About page has the 反馈 card after 开始体检 and the search runs 反馈', () => {
+   const about = read('../views/About.vue')
+-  assert.match(about, /doctorTexts\(String\(locale\)\)\.start[^]*<MFeedbackCard :locale="String\(locale\)" \/>/)
++  assert.doesNotMatch(about, /<MFeedbackCard/)
+   const shell = read('../views/WebShell.vue')
+-  assert.match(shell, /feedback: \(\) => \{ useErrors\(\)\.reportFeedback\(\) \}/)
++  assert.doesNotMatch(shell, /reportFeedback\(/)
+   assert.match(shell, /<MErrorHost v-if="!embedded"/, 'an embedded frame has no form host; the row hides itself there')
+ })
+ 
+-test('the Web UI tells the feedback sheet that its host takes a screenshot, and has no capture of its own (a browser cannot take one silently)', () => {
++test('no report registration, screenshot request or crash report host', () => {
+   const shell = read('../views/WebShell.vue')
+-  const reg = shell.slice(shell.indexOf('registerDevReport({'), shell.indexOf('let removeErrorHandlers'))
+-  assert.match(reg, /shots: true/)
+-  assert.match(reg, /product: 'web'/)
+-  assert.doesNotMatch(reg, /capture:/, 'no silent capture of the page: the person chooses, pastes or drops a picture')
++  assert.doesNotMatch(shell, /registerDevReport\(\{|shots: true|<DevReportHost/)
++  assert.match(shell, /<MErrorHost /)
+ })
 diff --git a/src_assets/common/assets/web/tests/feedbackReplies.test.js b/src_assets/common/assets/web/tests/feedbackReplies.test.js
-index a769f29..4c80f4a 100644
+index a769f29..75a6537 100644
 --- a/src_assets/common/assets/web/tests/feedbackReplies.test.js
 +++ b/src_assets/common/assets/web/tests/feedbackReplies.test.js
 @@ -2,15 +2,10 @@ import test from 'node:test'
@@ -535,9 +718,10 @@ index a769f29..4c80f4a 100644
 -  assert.equal((shell.match(/useFeedbackReplies\(/g) || []).length, 1, 'asked from one place')
 -  assert.match(shell, /if \(!embedded\) useFeedbackReplies\(\{ locale: uiLocale \}\)/)
 -  assert.ok(shell.indexOf('useSystemNotices({') < shell.indexOf('useFeedbackReplies({'), 'after the component notices')
+-  assert.match(shell, /<DevReportHost v-if="!embedded" :locale="String\(uiLocale\)" \/>/, 'the sheet of an answer is drawn by the host of the feedback panel')
 +test('the shell never polls for remote feedback replies', () => {
 +  assert.doesNotMatch(shell, /useFeedbackReplies/)
-   assert.match(shell, /<DevReportHost v-if="!embedded" :locale="String\(uiLocale\)" \/>/, 'the sheet of an answer is drawn by the host of the feedback panel')
++  assert.doesNotMatch(shell, /<DevReportHost/)
    assert.match(shell, /<MStatusBell /, 'the bell is on this page')
  })
 diff --git a/src_assets/common/assets/web/tests/feedbackSend.test.js b/src_assets/common/assets/web/tests/feedbackSend.test.js
@@ -553,6 +737,34 @@ index 30dd1bf..f7e7657 100644
  })
  
  test('Troubleshooting is the shared diagnostics page: its feedback row sends through MErrorHost, there is no private path', () => {
+diff --git a/src_assets/common/assets/web/tests/feedbackpanel.test.js b/src_assets/common/assets/web/tests/feedbackpanel.test.js
+index 1e94a4e..290374d 100644
+--- a/src_assets/common/assets/web/tests/feedbackpanel.test.js
++++ b/src_assets/common/assets/web/tests/feedbackpanel.test.js
+@@ -4,17 +4,15 @@ import fs from 'node:fs'
+ 
+ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+ 
+-test('帮助与关于 of the Web UI has the 反馈 card, and the shell has the one feedback panel, its caption button and the context menu entry, without developer mode', () => {
++test('the browser retains diagnostics without a feedback form', () => {
+   const about = read('../views/About.vue')
+-  assert.match(about, /<MFeedbackCard :locale="String\(locale\)" \/>/)
+-  assert.ok(!/MFeedbackCard[^\n]*developer/i.test(about))
+-  assert.ok(!/MFeedbackAccount/.test(about), 'no GitHub account row: the report goes straight to the developers')
+   const shell = read('../views/WebShell.vue')
+-  assert.match(shell, /<DevReportHost v-if="!embedded"/)
+-  assert.match(shell, /<MStatusBell :locale="String\(uiLocale\)" \/><MFeedbackButton :locale="String\(uiLocale\)" \/><MAnnouncementButton/, 'the feedback icon sits next to the bell')
+-  assert.match(shell, /reportHere: \(\{ place, text \}\) => \{ void openFeedbackHere\(\{ place, text \}\) \}/)
+-  assert.ok(!/ctxReport/.test(shell), 'nothing is typed into the description for the person')
++  assert.match(about, /doctorTexts/)
++  assert.doesNotMatch(about, /<MFeedbackCard/)
++  assert.match(shell, /<MStatusBell /)
++  assert.doesNotMatch(shell, /<DevReportHost|<MFeedbackButton|<MAnnouncement|reportHere:/)
+ })
++
+ test('the pairing PIN, the QR and the device names are marked for the screenshot redaction', () => {
+   const pin = read('../views/Pin.vue')
+   for (const kind of ['client', 'pin']) assert.match(pin, new RegExp(`data-redact="${kind}"`))
 diff --git a/src_assets/common/assets/web/tests/knownEnv.test.js b/src_assets/common/assets/web/tests/knownEnv.test.js
 index 7c0060a..d32f06c 100644
 --- a/src_assets/common/assets/web/tests/knownEnv.test.js
@@ -682,11 +894,97 @@ index fe59234..63ea43d 100644
 +test('About never offers to enable the disabled sender', () => {
 +  assert.doesNotMatch(read('views/About.vue'), /:consent=|:errors=|telemetry\/preview/)
  })
+diff --git a/src_assets/common/assets/web/tests/updateChannel.test.js b/src_assets/common/assets/web/tests/updateChannel.test.js
+index bedf5d9..af89588 100644
+--- a/src_assets/common/assets/web/tests/updateChannel.test.js
++++ b/src_assets/common/assets/web/tests/updateChannel.test.js
+@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
+ import { resetUpdateStatus, useUpdateStatus } from '../composables/useUpdateStatus.js'
+ 
+ const response = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data })
+-const release = (tag, prerelease = false) => ({ tag_name: tag, name: tag, body: '', html_url: `https://example.com/${tag}`, prerelease })
++const release = (tag, prerelease = false) => ({ draft: false, tag_name: tag, name: tag, body: '', html_url: `https://example.com/${tag}`, prerelease })
+ 
+ // a host whose configuration is kept in memory; GitHub answers with one stable and one pre-release
+ function host(t, { saves = true, savesNth = null, slow = false } = {}) {
+@@ -29,58 +29,19 @@ function host(t, { saves = true, savesNth = null, slow = false } = {}) {
+   return state
+ }
+ 
+-test('更新通道 of 关于 saves notify_pre_releases on the host (the rest of the configuration as it was) and checks again with it', async (t) => {
++test('the stable preference is read-only even on an old host', async (t) => {
+   const state = host(t)
++  state.config.notify_pre_releases = true
+   const update = useUpdateStatus()
+   await update.check()
+-  assert.equal(update.notifyPreReleases.value, false)
+-  assert.equal(await update.setPreReleases(true), true)
+-  assert.equal(state.posts.length, 1)
+-  assert.equal(state.posts[0].notify_pre_releases, true)
+-  assert.equal(state.posts[0].other, 'kept')
+-  assert.equal(update.notifyPreReleases.value, true)
+   assert.equal(update.state.value, 'available')
+-  assert.equal(await update.setPreReleases(false), true)
+-  assert.equal(state.config.notify_pre_releases, false)
+   assert.equal(update.notifyPreReleases.value, false)
+-})
+-
+-test('a channel the host did not save shows the old choice again', async (t) => {
+-  host(t, { saves: false })
+-  const update = useUpdateStatus()
+-  await update.check()
+   assert.equal(await update.setPreReleases(true), false)
+-  assert.equal(update.notifyPreReleases.value, false)
+-})
+-
+-test('saves of the channel run one after another, in the order asked', async (t) => {
+-  const state = host(t, { slow: true })
+-  const update = useUpdateStatus()
+-  await update.check()
+-  const first = update.setPreReleases(true)
+-  const second = update.setPreReleases(false)
+-  assert.equal(update.notifyPreReleases.value, false, 'the page shows the last choice at once')
+-  assert.deepEqual(await Promise.all([first, second]), [true, true])
+-  assert.deepEqual(state.posts.map((p) => p.notify_pre_releases), [true, false], 'one save at a time, the later one last')
+-  assert.equal(state.config.notify_pre_releases, false)
+-  assert.equal(update.notifyPreReleases.value, false)
+-})
+-
+-test('a failed save goes back to what the host saved last, not to what the page showed when the call began', async (t) => {
+-  const state = host(t, { slow: true, savesNth: (n) => n === 1 })
+-  const update = useUpdateStatus()
+-  await update.check()
+-  const first = update.setPreReleases(true)
+-  const second = update.setPreReleases(false)
+-  assert.deepEqual(await Promise.all([first, second]), [true, false])
+-  assert.equal(state.config.notify_pre_releases, true, 'the host kept the first save')
+-  assert.equal(update.notifyPreReleases.value, true, 'the failed second save shows what the host saved last (true)')
++  assert.equal(await update.setPreReleases(false), true)
++  assert.deepEqual(state.posts, [])
+ })
+ 
+-test('关于 passes the channel to the page and opens the update sheet when its check finds an update', () => {
++test('About offers the GitHub link when the API is unavailable', () => {
+   const about = readFileSync(new URL('../views/About.vue', import.meta.url), 'utf8')
+-  assert.match(about, /:update-channel="updateChannel"/)
+-  assert.match(about, /@channel-change="onChannel"/)
+-  assert.match(about, /update\.setPreReleases\(value === 'prerelease'\)/)
+-  assert.match(about, /async function onCheck\(\) \{\s*await update\.check\(\)\s*if \(update\.state\.value === 'available'\) sheet\.value = true/)
++  assert.ok(about.includes("['available', 'error'].includes(update.state.value)"))
+ })
 diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
-index 52ebcfb..35ac359 100644
+index 52ebcfb..61061a6 100644
 --- a/src_assets/common/assets/web/tests/useVersion.test.js
 +++ b/src_assets/common/assets/web/tests/useVersion.test.js
-@@ -31,7 +31,7 @@ test('version check reports ready and skips prerelease requests when disabled',
+@@ -4,6 +4,7 @@ import test from 'node:test'
+ import { VERSION_CHECK_STATUS, useVersion } from '../composables/useVersion.js'
+ 
+ const createRelease = (tagName, prerelease = false, body = '') => ({
++  draft: false,
+   tag_name: tagName,
+   name: tagName,
+   body,
+@@ -31,7 +32,7 @@ test('version check reports ready and skips prerelease requests when disabled',
    }
  
    const state = useVersion()
@@ -695,7 +993,16 @@ index 52ebcfb..35ac359 100644
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
    assert.equal(state.loading.value, false)
-@@ -55,7 +55,7 @@ test('version check loads prereleases only when subscribed', async (t) => {
+@@ -40,7 +41,7 @@ test('version check reports ready and skips prerelease requests when disabled',
+   assert.match(requests[0], /releases\/latest$/)
+ })
+ 
+-test('version check loads prereleases only when subscribed', async (t) => {
++test('version check ignores a previous beta subscription', async (t) => {
+   const originalFetch = globalThis.fetch
+   const requests = []
+   t.after(() => {
+@@ -55,11 +56,11 @@ test('version check loads prereleases only when subscribed', async (t) => {
    }
  
    const state = useVersion()
@@ -703,8 +1010,14 @@ index 52ebcfb..35ac359 100644
 +  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: 'true' }, true)
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
-   assert.equal(state.preReleaseBuildAvailable.value, true)
-@@ -72,7 +72,7 @@ test('version check renders release Markdown with GFM line breaks', async (t) =>
+-  assert.equal(state.preReleaseBuildAvailable.value, true)
+-  assert.equal(requests.length, 2)
++  assert.equal(state.preReleaseBuildAvailable.value, false)
++  assert.equal(requests.length, 1)
+ })
+ 
+ test('version check renders release Markdown with GFM line breaks', async (t) => {
+@@ -72,7 +73,7 @@ test('version check renders release Markdown with GFM line breaks', async (t) =>
      createResponse(createRelease('v2.0.0', false, '## Highlights\r\nFirst line\r\nSecond line'))
  
    const state = useVersion()
@@ -713,7 +1026,7 @@ index 52ebcfb..35ac359 100644
  
    assert.match(state.parsedStableBody.value, /<h2>Highlights<\/h2>/)
    assert.match(state.parsedStableBody.value, /First line<br>Second line/)
-@@ -90,7 +90,7 @@ test('version check reports an error instead of treating a failed request as lat
+@@ -90,7 +91,7 @@ test('version check reports an error instead of treating a failed request as lat
    console.error = () => {}
  
    const state = useVersion()
@@ -722,15 +1035,19 @@ index 52ebcfb..35ac359 100644
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.ERROR)
    assert.equal(state.loading.value, false)
-@@ -115,19 +115,19 @@ function hostWith(t, { stable, build }) {
+@@ -113,51 +114,48 @@ function hostWith(t, { stable, build }) {
+ }
+ 
  test('dirty comes from /api/version only, never from the version string (.杂鱼 is on every CI release)', async (t) => {
-   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+-  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
++  hostWith(t, { stable: 'v1.0.0', build: { dirty: false } })
    const clean = useVersion()
 -  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
 +  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
    assert.equal(clean.buildVersionIsDirty.value, false)
  
-   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: true } })
+-  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: true } })
++  hostWith(t, { stable: 'v1.0.0', build: { dirty: true } })
    const dirty = useVersion()
 -  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false })
 +  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false }, true)
@@ -738,76 +1055,98 @@ index 52ebcfb..35ac359 100644
  })
  
  test('a host without /api/version is not dirty and the version check still succeeds', async (t) => {
-   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: null })
+-  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: null })
++  hostWith(t, { stable: 'v1.0.0', build: null })
    const state = useVersion()
 -  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
 +  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
    assert.equal(state.buildVersionIsDirty.value, false)
  })
-@@ -135,19 +135,19 @@ test('a host without /api/version is not dirty and the version check still succe
- test('a build newer than the stable release is a pre-release; the same build with another suffix or padding is not', async (t) => {
-   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
-   const newer = useVersion()
+ 
+-test('a build newer than the stable release is a pre-release; the same build with another suffix or padding is not', async (t) => {
+-  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+-  const newer = useVersion()
 -  await newer.fetchVersions({ version: '2026.1112.025657.970e0298b', notify_pre_releases: false })
-+  await newer.fetchVersions({ version: '2026.1112.025657.970e0298b', notify_pre_releases: false }, true)
-   assert.equal(newer.installedVersionNotStable.value, true)
-   assert.equal(newer.stableBuildAvailable.value, false)
- 
-   for (const installed of ['2026.1103.021122', '2026.1103.021122.杂鱼', '2026.1103.21122.970e0298b', 'manual-20261103-021122-dev']) {
-     const same = useVersion()
+-  assert.equal(newer.installedVersionNotStable.value, true)
+-  assert.equal(newer.stableBuildAvailable.value, false)
+-
+-  for (const installed of ['2026.1103.021122', '2026.1103.021122.杂鱼', '2026.1103.21122.970e0298b', 'manual-20261103-021122-dev']) {
+-    const same = useVersion()
 -    await same.fetchVersions({ version: installed, notify_pre_releases: false })
-+    await same.fetchVersions({ version: installed, notify_pre_releases: false }, true)
-     assert.equal(same.installedVersionNotStable.value, false, installed)
-     assert.equal(same.stableBuildAvailable.value, false, installed)
+-    assert.equal(same.installedVersionNotStable.value, false, installed)
+-    assert.equal(same.stableBuildAvailable.value, false, installed)
++test('compares the patch version independently of Foundation build dates', async (t) => {
++  for (const [stable, expected] of [['v1.0.0', false], ['v1.0.1', true], ['v1.10.0', true], ['v0.9.0', false]]) {
++    hostWith(t, { stable, build: { dirty: false } })
++    const state = useVersion()
++    await state.fetchVersions({ version: '2026.1222.9999' }, true)
++    assert.equal(state.version.value.version, '1.0.0')
++    assert.equal(state.stableBuildAvailable.value, expected, stable)
    }
- 
-   const older = useVersion()
+-
+-  const older = useVersion()
 -  await older.fetchVersions({ version: '2026.1031.121458.杂鱼', notify_pre_releases: false })
-+  await older.fetchVersions({ version: '2026.1031.121458.杂鱼', notify_pre_releases: false }, true)
-   assert.equal(older.installedVersionNotStable.value, false)
-   assert.equal(older.stableBuildAvailable.value, true)
+-  assert.equal(older.installedVersionNotStable.value, false)
+-  assert.equal(older.stableBuildAvailable.value, true)
  })
-@@ -156,8 +156,19 @@ test('a manual build with no date, or an unreadable version, is never an update
-   hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
-   for (const installed of ['manual-latest', 'Unknown']) {
+-
+-test('a manual build with no date, or an unreadable version, is never an update and never a pre-release', async (t) => {
+-  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
+-  for (const installed of ['manual-latest', 'Unknown']) {
++test('only a stable GitHub release from our repo can be offered', async (t) => {
++  const old = globalThis.fetch
++  t.after(() => { globalThis.fetch = old })
++  for (const change of [{ draft: true }, { prerelease: true }, { tag_name: 'v1.1.0-beta' }]) {
++    const calls = []
++    globalThis.fetch = async url => {
++      if (url === '/api/version') return createResponse({})
++      calls.push(url)
++      return createResponse({ ...createRelease('v2.0.0'), ...change })
++    }
      const state = useVersion()
 -    await state.fetchVersions({ version: installed, notify_pre_releases: false })
-+    await state.fetchVersions({ version: installed, notify_pre_releases: false }, true)
-     assert.equal(state.stableBuildAvailable.value, false, installed)
-     assert.equal(state.installedVersionNotStable.value, false, installed)
+-    assert.equal(state.stableBuildAvailable.value, false, installed)
+-    assert.equal(state.installedVersionNotStable.value, false, installed)
++    await state.fetchVersions({}, true)
++    assert.deepEqual(calls, ['https://api.github.com/repos/Wildlx3/sunshinev-modificado/releases/latest'])
++    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.ERROR)
++    assert.equal(state.stableBuildAvailable.value, false)
    }
  })
-+
-+test('opening the page only reads the local build, even with prereleases on', async (t) => {
-+  const original = globalThis.fetch
-+  t.after(() => { globalThis.fetch = original })
-+  const calls = []
-+  globalThis.fetch = async (url) => { calls.push(String(url)); return createResponse({ dirty: false }) }
-+  const state = useVersion()
-+  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: true })
-+  assert.deepEqual(calls, ['/api/version'])
-+  assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.IDLE)
-+})
 diff --git a/src_assets/common/assets/web/views/About.vue b/src_assets/common/assets/web/views/About.vue
-index 9a8fb25..9a6bf97 100644
+index 9a8fb25..13237af 100644
 --- a/src_assets/common/assets/web/views/About.vue
 +++ b/src_assets/common/assets/web/views/About.vue
-@@ -8,13 +8,8 @@
+@@ -8,18 +8,11 @@
        :sponsors="SPONSORS"
        :locale="String(locale)"
        :on-refresh="refreshAnnouncements"
 -      :consent="telemetry ? telemetry.consent.value : ''"
 -      :errors="telemetry ? telemetry.errors.value : ''"
 -      :preview-loader="loadTelemetryPreview"
-       :update-channel="updateChannel"
-       @channel-change="onChannel"
+-      :update-channel="updateChannel"
+-      @channel-change="onChannel"
 -      @consent="(v) => telemetry?.answer(v)"
 -      @errors="(v) => telemetry?.setErrors(v)"
        @check="onCheck"
        @open-update="sheet = true"
        @open="open"
-@@ -55,10 +50,8 @@ import { apiJson } from '../utils/apiFetch.js'
+     >
+-      <template #help><MSection><MGroup><MItem action icon="health_and_safety" :title="doctorTexts(String(locale)).start" @click="shell?.nav.go('doctor', { autostart: true })" /></MGroup></MSection><MFeedbackCard :locale="String(locale)" /></template>
++      <template #help><MSection><MGroup><MItem action icon="health_and_safety" :title="doctorTexts(String(locale)).start" @click="shell?.nav.go('doctor', { autostart: true })" /></MGroup></MSection></template>
+     </MAbout>
+     <VersionCard
+       v-model="sheet"
+@@ -39,7 +32,6 @@
+ </template>
+ 
+ <script setup>
+-import { markChannelChosen } from '../utils/updateChannel.js'
+ import { computed, inject, onMounted, ref } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { MAbout, MGroup, MItem, MSection, aboutTexts, useNotify, doctorTexts, MFeedbackCard } from 'foundation-ui/vue'
+@@ -55,16 +47,14 @@ import { apiJson } from '../utils/apiFetch.js'
  const { locale } = useI18n()
  const update = useUpdateStatus()
  const refreshAnnouncements = inject('announcementsRefresh', null)
@@ -818,6 +1157,28 @@ index 9a8fb25..9a6bf97 100644
  // the tile of 软件更新 on 帮助与关于 opens this page with the update sheet open (`openUpdate`); the ordinary way in leaves it closed
  const props = defineProps({ params: { type: Object, default: null } })
  const sheet = ref(!!props.params?.openUpdate)
+ const hostVersion = ref('')
+ const build = ref(null) // the build identity the host recorded (GET /api/version of a host that has it); an older host answers without it and the page guesses as before
+-const installed = computed(() => update.version.value?.version || hostVersion.value)
++const installed = computed(() => hostVersion.value)
+ onMounted(async () => {
+   try { hostVersion.value = (await hostData.refresh('config'))?.version || '' } catch { /* the page shows no version */ }
+   try { const v = await apiJson('/api/version'); build.value = v && typeof v === 'object' && v.commit ? v : null } catch { build.value = null }
+@@ -72,13 +62,7 @@ onMounted(async () => {
+ })
+ async function onCheck() {
+   await update.check()
+-  if (update.state.value === 'available') sheet.value = true
+-}
+-// 更新通道: the host's notify_pre_releases, shown once the first check has read it
+-const updateChannel = computed(() => (update.state.value === 'idle' ? '' : update.notifyPreReleases.value ? 'prerelease' : 'stable'))
+-async function onChannel(value) {
+-  if (await update.setPreReleases(value === 'prerelease')) markChannelChosen()
+-  else useNotify().snack(aboutTexts(String(locale.value)).channelFailed)
++  if (['available', 'error'].includes(update.state.value)) sheet.value = true
+ }
+ const open = (url) => { openExternalUrl(url).catch((error) => console.error('Failed to open external URL:', error)) }
+ </script>
 diff --git a/src_assets/common/assets/web/views/Downloads.vue b/src_assets/common/assets/web/views/Downloads.vue
 index aa63e36..eb78dab 100644
 --- a/src_assets/common/assets/web/views/Downloads.vue
@@ -883,23 +1244,123 @@ index aa63e36..eb78dab 100644
  </script>
  
 diff --git a/src_assets/common/assets/web/views/Home.vue b/src_assets/common/assets/web/views/Home.vue
-index 76077ad..cb7991c 100644
+index 76077ad..017e60a 100644
 --- a/src_assets/common/assets/web/views/Home.vue
 +++ b/src_assets/common/assets/web/views/Home.vue
-@@ -39,7 +39,7 @@
+@@ -21,7 +21,6 @@
+       <MDriverGuardNotice :guard="driverGuard" :locale="String(locale)" :open="openExternalUrl" @dismiss="dismissDriver" @retry="retryProbe" />
+       <MStartupProblems v-if="startup.length" :problems="startup" :locale="String(locale)" @logs="go('troubleshooting')" @fix="onStartupFix" />
+ 
+-      <MAnnouncementStrip v-if="announcements.top.value" :item="announcements.top.value" :total="announcements.unread.value" :texts="announceTexts" @dismiss="announcements.dismiss" @open-url="openExternalUrl" @open-list="announceOpen = true" />
+       <MHomeDash v-model:edit="edit" :cards="cards" :details="allDetails" :ctx="dashCtx" storage-key="web-home" :texts="dashTexts" :config="hostConfig" :locale="locale" :layout-store="layoutStore" @action="onAction" />
+     </MPage>
+ 
+@@ -39,10 +38,8 @@
        :stable-build-available="stableBuildAvailable"
        :pre-release-build-available="preReleaseBuildAvailable"
        :build-version-is-dirty="buildVersionIsDirty"
 -      @retry="fetchVersions(hostConfig)"
 +      @retry="fetchVersions(hostConfig, true)"
      />
-     <MAnnouncementSheet v-if="showAnnouncements" v-model="announceOpen" :items="announcements.list.value" :title="homeTexts(locale).annTitle" :texts="announceTexts" :close-label="$t('_common.close')" @dismiss="announcements.dismiss" @open-url="openExternalUrl" />
-     <MSupportSheet v-if="showSponsors" v-model="sponsorSheet" :title="$t('home.dash.sponsor')" :sections="supportSections" :close-label="$t('_common.close')" @open="onSupportOpen" />
+-    <MAnnouncementSheet v-if="showAnnouncements" v-model="announceOpen" :items="announcements.list.value" :title="homeTexts(locale).annTitle" :texts="announceTexts" :close-label="$t('_common.close')" @dismiss="announcements.dismiss" @open-url="openExternalUrl" />
+-    <MSupportSheet v-if="showSponsors" v-model="sponsorSheet" :title="$t('home.dash.sponsor')" :sections="supportSections" :close-label="$t('_common.close')" @open="onSupportOpen" />
+     <ResourceSheet v-if="showLinks" v-model="linksSheet" />
+ 
+     <ConfirmDialog :show="stopAsk" dialog-id="home-stop-session" :title="$t('home.stop_session')" title-icon="warning" tone="danger" :close-label="$t('_common.close')" @close="stopAsk = false">
+@@ -114,15 +111,10 @@ const T = computed(() => homeTexts(locale.value))
+ const platform = computed(() => hostConfig.value?.platform)
+ // the platform variants of a text ($tp) need the platform wherever they are asked, also in a callback outside of rendering
+ watch(platform, (value) => setPlatformHint(value), { immediate: true })
+-const announcements = useAnnouncements({ locale, version: computed(() => hostConfig.value?.version) })
+ const lazySheet = (load) => lazyPane(load, { loading: () => null })
+ const VersionCard = lazySheet(() => import('../components/common/VersionCard.vue'))
+ const ResourceSheet = lazySheet(() => import('../components/common/ResourceSheet.vue'))
+ const MSupportSheet = lazySheet(() => import('foundation-ui/vue/MSupportSheet.vue'))
+-const MAnnouncementSheet = lazySheet(() => import('foundation-ui/vue/MAnnouncementSheet.vue'))
+-const announceOpen = ref(false)
+-const showAnnouncements = hasOpened(announceOpen)
+-const announceTexts = computed(() => { const x = homeTexts(locale.value); return { open: x.annOpen, dismiss: x.annDismiss, all: x.annAll, read: x.annRead, none: x.annNone } })
+ const WANT = new Set(['session', 'latency', 'bitrate', 'fps', 'hdr', 'mic', 'vdd', 'cpu', 'gpu', 'memory'])
+ const live = useHostLive({ want: () => WANT, platform: () => platform.value, keep: true })
+ const go = (id) => (webShell?.nav ? webShell.nav.go(id) : (window.location.href = id === 'home' ? '/' : `/${id}`))
+@@ -339,7 +331,6 @@ const catalogueInput = computed(() => {
+     canOpenDesktop: canOpenBigScreen({ platform: platform.value, local: live.local.value, hostname: window.location.hostname }),
+     recent: recentKeys.value, canRuntime: true, ds5Keys: shellLive.dualsenseKeys.value,
+     pairQr: pairQr.view,
+-    announcements: announcements.list.value.map((a) => ({ id: a.id, title: a.title || a.text || '', category: a.category, banner: a.banner || firstImage(a.body), date: dateOfPost(a.published), read: a.read || a.snoozed, hasText: !!a.body, url: a.url || '' })),
+   }
+ })
+ const catalogue = computed(() => configureHomeActions(buildCatalogue(catalogueInput.value, T.value).data, live.local.value === true))
+@@ -373,12 +364,11 @@ let capTimer = 0
+ onBeforeUnmount(() => clearTimeout(capTimer))
+ const known = computed(() => Object.values(reads).every(Boolean) && live.local.value !== null && !!shellLive.clients.value)
+ const pending = computed(() => !(capped.value || (known.value && (!rawSession.value || startReady.value) && coverKnown(catalogue.value['last-session']?.cover || ''))))
+-const dashCtx = computed(() => ({ pending: pending.value, live: !!session.value, isNew: isNew.value, ...journey.ctx.value, star: star.visible.value, starNames: (shellLive.clients.value?.list || []).map((c) => c.name), clientList: (shellLive.clients.value?.list || []).map((c) => ({ name: c.name, uuid: c.uuid, family: c.family, official: c.official, os: c.os, version: c.version, last_seen: c.last_seen })), sessionClient: session.value ? { uuid: session.value.client_cert_uuid || session.value.uuid || session.value.client_uuid || '', name: session.value.client_name || '', family: session.value.client_family || '', os: session.value.client_os || '', official: session.value.client_official } : null, signals: smartSignals.value }))
++const dashCtx = computed(() => ({ pending: pending.value, live: !!session.value, isNew: isNew.value, ...journey.ctx.value, star: false, starNames: (shellLive.clients.value?.list || []).map((c) => c.name), clientList: (shellLive.clients.value?.list || []).map((c) => ({ name: c.name, uuid: c.uuid, family: c.family, official: c.official, os: c.os, version: c.version, last_seen: c.last_seen })), sessionClient: session.value ? { uuid: session.value.client_cert_uuid || session.value.uuid || session.value.client_uuid || '', name: session.value.client_name || '', family: session.value.client_family || '', os: session.value.client_os || '', official: session.value.client_official } : null, signals: smartSignals.value }))
+ // the date of a post in the 资讯 tile, YYYY-MM-DD
+ const dateOfPost = (at) => { if (!at) return ''; const d = new Date(at); const p = (n) => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}` }
+ function onAction(a) {
+   switch (a.type) {
+-    case 'news-open': webShell?.nav ? webShell.nav.go('announcements', { id: a.value?.id }) : go('home'); break
+     case 'hero': onHero(); break
+     case 'restart-host': restartAsk.value = true; break
+     case 'stop-sessions': askToStop(); break
+@@ -386,7 +376,6 @@ function onAction(a) {
+     case 'table-action': pairClient(); break
+     case 'pair-pin': pairPin(a.value?.pin); break
+     case 'pair-qr': go('pin'); if (webShell) webShell.pending.value = 'pair-qr'; break
+-    case 'star-dismiss': star.dismiss(); break
+     case 'address-save': saveSetting({ key: 'external_endpoints', value: a.value?.value ?? '' }).then(() => saveSetting({ key: 'external_ip', value: '' })).then(() => reach.refresh(true)).catch(() => {}); break
+     case 'reach-check': reach.refresh(true); break
+     case 'pin-open': webShell?.openSetting?.(a.value?.key); break
+@@ -408,7 +397,6 @@ function onAction(a) {
+     case 'runtime-bitrate': runtimeBitrate(a.value); break
+     case 'runtime-host-audio': setHostAudio(a.value); break
+     case 'ds5-tune': ds5Tune(a.value); break
+-    case 'sponsor': { const target = SPONSORS.find((x) => x.id === a.value); if (a.value === 'star') window.open('https://github.com/AlkaidLab/foundation-sunshine', '_blank', 'noopener,noreferrer'); else if (target) window.open(sponsorUrl(target, locale.value), '_blank', 'noopener,noreferrer'); else sponsorSheet.value = true; break }
+     default: break
+   }
+ }
+@@ -427,7 +415,6 @@ onBeforeUnmount(() => pairQr.stop())
+ const releases = useReleaseAssets()
+ const journey = useJourneyHome({ storageKey: 'web-home', assetsOf: releases.assetsOf, versionOf: releases.versionOf, count: () => (shellLive.clients.value?.list ? shellLive.clients.value.list.length : null), latest: () => (shellLive.clients.value?.list?.length ? shellLive.clients.value.list[shellLive.clients.value.list.length - 1].name : ''), locale: () => locale.value, qr: (text) => QRCode.create(text, { errorCorrectionLevel: 'M' }).modules, pairQr: pairQr.view })
+ // the star card: due after the first pairing or the first stream; while a stream runs the star of the client in use, otherwise the host and the sponsor entry; 以后再说 hides it until the next stream
+-const star = useStarCard({ storageKey: 'web-home', triggered: () => journey.done.value || sessionSeen.value, paired: () => shellLive.clients.value?.list?.length || 0, streaming: () => !!session.value })
+ // the PIN typed on the pairing card goes to the host like the pairing sheet sends it
+ async function pairPin(pin) {
+   if (!/^\d{4}$/.test(String(pin || ''))) return
 diff --git a/src_assets/common/assets/web/views/WebShell.vue b/src_assets/common/assets/web/views/WebShell.vue
-index 007e9f7..23666f9 100644
+index 007e9f7..146dc56 100644
 --- a/src_assets/common/assets/web/views/WebShell.vue
 +++ b/src_assets/common/assets/web/views/WebShell.vue
-@@ -74,7 +74,7 @@ import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h,
+@@ -8,9 +8,8 @@
+   </div>
+   <div v-else class="m-app m-app--scroll m-web">
+     <MPinHost ref="pinHost" storage-key="web-home" :locale="String(uiLocale)">
+-    <MAnnouncementPopup v-if="!hideList" :item="announcements.popup.value" :locale="String(uiLocale)" @shown="announcements.markShown" @acknowledge="announcements.acknowledge" @hide="announcements.hide" @open-url="(u) => openExternalUrl(u).catch(() => {})" />
+     <MCoachMarks v-if="!hideList" :locale="String(uiLocale)" storage-key="foundation.coach.web" guide-key="foundation.guide.web" />
+-    <MCaption v-if="!hideList" bem="web-caption" more :more-label="captionTexts(String(uiLocale)).more" @more="moreOpen = true"><template v-if="backButton" #back><MCaptionBack :page="backPage" :locale="String(uiLocale)" @back="jumps.back()" /></template><template #version><MCaptionVersion :version="shellVersion" :build="buildInfo" :os="osName()" :locale="String(uiLocale)" :update="notice.version" @copied="onVersionCopied" @open-update="nav.go('about')" /></template><template #brand><MBrand class="web-caption__brand" :name="PRODUCT_NAME" :size="20" /></template><template #announcements><MStatusBell :locale="String(uiLocale)" /><MFeedbackButton :locale="String(uiLocale)" /><MAnnouncementButton :unread="announcements.unread.value" :locale="String(uiLocale)" @open="nav.go('announcements')" /></template><template #search><div class="web-caption__search"><MUnifiedSearch :search="uni" :texts="searchT" :compact="compactSearch || caption.tight.value" :height="38" /></div></template><template v-if="compactSearch" #account><ShellUtils placement="bar" /></template><template #connect><button type="button" class="m-caption-connect" :aria-label="connectT.title" :data-tip="connectT.title" @click="connect.show('pair')"><MIcon name="person_add" /><span>{{ connectT.title }}</span></button></template></MCaption>
++    <MCaption v-if="!hideList" bem="web-caption" more :more-label="captionTexts(String(uiLocale)).more" @more="moreOpen = true"><template v-if="backButton" #back><MCaptionBack :page="backPage" :locale="String(uiLocale)" @back="jumps.back()" /></template><template #version><MCaptionVersion :version="shellVersion" :build="buildInfo" :os="osName()" :locale="String(uiLocale)" :update="notice.version" @copied="onVersionCopied" @open-update="nav.go('about')" /></template><template #brand><MBrand class="web-caption__brand" :name="PRODUCT_NAME" :size="20" /></template><template #announcements><MStatusBell :locale="String(uiLocale)" /></template><template #search><div class="web-caption__search"><MUnifiedSearch :search="uni" :texts="searchT" :compact="compactSearch || caption.tight.value" :height="38" /></div></template><template v-if="compactSearch" #account><ShellUtils placement="bar" /></template><template #connect><button type="button" class="m-caption-connect" :aria-label="connectT.title" :data-tip="connectT.title" @click="connect.show('pair')"><MIcon name="person_add" /><span>{{ connectT.title }}</span></button></template></MCaption>
+     <MScene v-if="!hideList" :brand-name="PRODUCT_NAME" :nav="nav" :caption-height="48" :jumps="jumps" :chip="backChip" :rail-items="railItems" :texts="sceneTexts" :bar-items="barItems" :bar-current="barCurrent" :overlay="hostUnusable" :status="hostUnusable" storage-key="foundation-ui.web.list" @rail="onRail">
+       <template #back-chip><MBackChip :page="backPage" :locale="String(uiLocale)" @back="jumps.back()" /></template>
+       <template #rail-foot><ShellUtils placement="rail" /></template>
+@@ -36,14 +35,11 @@
+       <div v-if="caption.tier.value >= 1 && shellVersion" class="m-more-version"><MCaptionVersion :version="shellVersion" :build="buildInfo" :os="osName()" :locale="String(uiLocale)" :update="notice.version" @copied="onVersionCopied" @open-update="moreGo(() => nav.go('about'))" /></div>
+       <MGroup>
+         <MItem v-if="caption.tier.value >= 5" action icon="person_add" :title="connectT.title" @click="moreGo(() => connect.show('pair'))" />
+-        <MItem v-if="caption.tier.value >= 4" action icon="notifications" :title="announcementTexts(String(uiLocale)).button" @click="moreGo(() => nav.go('announcements'))" />
+-        <MItem v-if="caption.tier.value >= 4" action icon="feedback" :title="feedbackTexts(String(uiLocale)).button" @click="moreGo(() => openFeedbackHere({}))" />
+       </MGroup>
+     </MSheet>
+     <MContextMenu ref="contextMenu" @select="onContextSelect" />
+     <MContextProvider :locale="String(uiLocale)" :callbacks="ctxCallbacks" :capabilities="{ product: 'web', print: true, developer: developerMode.enabled.value }" />
+-    <DevReportHost v-if="!embedded" :locale="String(uiLocale)" />
+-    <MErrorHost v-if="!embedded" :locale="String(uiLocale)" report-sheet :can-go-back="nav.canPop.value" :host-online="hostConn.state.status === 'online'" :restart="restartHost" :open-url="(u) => openExternalUrl(u).catch(() => {})" @back="errorBack" />
++    <MErrorHost v-if="!embedded" :locale="String(uiLocale)" :can-go-back="nav.canPop.value" :host-online="hostConn.state.status === 'online'" :restart="restartHost" :open-url="(u) => openExternalUrl(u).catch(() => {})" @back="errorBack" />
+     <ConfirmDialog
+       :show="logoutAsk"
+       dialog-id="shell-logout-confirm"
+@@ -74,7 +70,7 @@ import { computed, defineAsyncComponent, defineComponent, getCurrentInstance, h,
  import { useI18n } from 'vue-i18n'
  import QRCode from 'qrcode'
  import { trackEvents, setTelemetryContext } from '../config/telemetry.js'
@@ -908,7 +1369,39 @@ index 007e9f7..23666f9 100644
  import { afterCheck, afterOpened, noticeView, readNotice, writeNotice } from 'foundation-ui/update'
  import { SEARCH_INDEX } from '../config/settingsData/index.js'
  import { categoryOfRow, labelOf, parseSettingsHash, rowIdOf, settingsHash } from 'foundation-ui/settings/index.js'
-@@ -363,7 +363,7 @@ const refreshLogs = async () => {
+@@ -161,8 +157,6 @@ for (const [id, params] of Object.entries(PLACES)) VIEWS[id] = defineComponent({
+ const SETTINGS_CATEGORIES = ['config', 'input', 'audio', 'display', 'system']
+ // the second line of each category row (what is inside), set from the shared row lines below
+ const hubLines = shallowRef({})
+-// 公告: every announcement, opened from the bell of the caption bar
+-VIEWS.announcements = defineComponent({ name: 'AnnouncementsPage', inheritAttrs: false, props: { params: { type: Object, default: null } }, setup: (props) => () => h(MAnnouncementPage, { openId: props.params?.id || '', onRead: announcements.read, items: announcements.list.value, locale: String(uiLocale.value), ackedAt, onRefresh: () => announcements.refresh(true), onDismiss: announcements.dismiss, onOpenUrl: (u) => openExternalUrl(u).catch(() => {}), onBack: () => nav.pop() }) })
+ // 设置 of the narrow window: every page of the five categories at once, in sections named by the category, so a page is two presses away (the bar entry, the page)
+ const hubPages = (id) => (id === 'config'
+   ? settingsList.groups.value.flatMap((g) => g.items)
+@@ -216,7 +210,6 @@ const PAGES = {
+   'settings-hub': { rail: 'config', list: false, path: null, hash: 'settings' },
+   // 串流 of a narrow window: the pages of the stream rail as one page of grouped rows, like 设置 (the rail's list page does not exist on a phone)
+   'stream-hub': { rail: 'stream', list: false, hub: true, path: null, hash: 'streaming' },
+-  announcements: { rail: 'overview', list: false, push: true, path: null, hash: 'announcements', icon: 'notifications', tone: 'primary', text: (locale) => announcementTexts(locale).title },
+   'test-tools': { rail: 'system', path: null, hash: 'test-tools', icon: 'science', tone: 'secondary', text: (locale) => testToolTexts(locale).title },
+   'latency-clock': { rail: 'system', path: null, hash: 'latency-clock', icon: 'speed', tone: 'tertiary', text: (locale) => latencyClockTexts(locale).title },
+   'stream-timer': { rail: 'system', path: null, hash: 'stream-timer', icon: 'timer', tone: 'tertiary', text: (locale) => streamTimerTexts(locale).title },
+@@ -341,14 +334,6 @@ setErrorContext(errorContext)
+ // a browser cannot take a screenshot of its page silently: there is no capture here, and the sheet's screenshot row is a picture the person chooses, pastes or drops (`shots`: the host takes it with the report, uploads it and
+ // the developers see it only in the one issue of the report; nothing in it is covered automatically and the sheet says so). The report goes privately to the developers or into a zip, never to a public issue
+ const developerMode = useDeveloperMode()
+-registerDevReport({
+-  // the host log's last lines (the host answers it to a page of its own origin); the lines the error report carried are added by the sheet
+-  logs: async () => { await refreshLogs(); return String(recentLogText.value || '') },
+-  env: () => [`product: Foundation Sunshine Web UI`, `version: ${shellVersion.value || ''}`, `os: ${osName()}`, `locale: ${String(uiLocale.value)}`, `user agent: ${navigator.userAgent}`].join('\n'),
+-  save: (name, bytes, mime) => { const link = document.createElement('a'); link.href = URL.createObjectURL(new Blob([bytes], { type: mime })); link.download = name; document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(link.href), 4000) },
+-  shots: true,
+-  product: 'web',
+-})
+ let removeErrorHandlers = null
+ const recentLogText = ref('')
+ const refreshLogs = async () => {
+@@ -363,7 +348,7 @@ const refreshLogs = async () => {
  }
  const shellApp = getCurrentInstance()?.appContext.app
  // in the Panel's frame: the page around it asks for the marked boxes before it takes a screenshot (rectangles only)
@@ -917,7 +1410,16 @@ index 007e9f7..23666f9 100644
  onBeforeUnmount(() => removeErrorHandlers?.())
  // A page action that the list pane's button asks for ('pair', 'addApp'); the page takes it and clears it.
  const pending = ref('')
-@@ -444,7 +444,7 @@ useSystemNotices({
+@@ -377,7 +362,7 @@ const contextMenu = ref(null)
+ const ctxCallbacks = { search: (text) => { uni.query.value = text; uni.show() }, connect: () => { connect.open.value = true }, notice: (m) => useNotify().snack(m), openExternal: (u) => openExternalUrl(u), restartHost: () => restartHost(), doctor: () => { componentStatus.openPage(); void componentStatus.checkAll() },
+   // developer mode (seven taps on the version): 「在 Issue 中报告此处」 opens the report with the place filled in; the browser has no DevTools button to press, the menu says which key
+   // 反馈此处的问题: the one feedback panel, with the page and what was under the pointer (the text of what was under the pointer shows in the panel and is not sent)
+-  reportHere: ({ place, text }) => { void openFeedbackHere({ place, text }) } }
++   }
+ const embeddedCtxCallbacks = { notice: (m) => useNotify().snack(m), openExternal: (u) => openExternalUrl(u) }
+ const pinHost = ref(null)
+ let menuHandler = null
+@@ -444,7 +429,7 @@ useSystemNotices({
    update: () => ({ state: update.available.value ? 'available' : '', next: '' }),
  })
  // the developers' answers to the feedback this page sent go to the same status button (the sheet of an answer is drawn by DevReportHost); a frame embedded in the Panel leaves it to the Panel
@@ -926,6 +1428,14 @@ index 007e9f7..23666f9 100644
  const railItems = computed(() => RAIL.map((r) => ({ ...r, label: t(r.label), ...(r.id === 'overview' && announcementsUnread.value ? { badge: announcementsUnread.value } : {}), ...(r.id === 'help' && notice.value.dot ? { badge: 'dot' } : {}) })))
  // the bottom bar: four destinations with their full labels, the four settings categories behind one
  const BAR_GROUP = { overview: 'overview', stream: 'stream', config: 'settings-hub', input: 'settings-hub', audio: 'settings-hub', display: 'settings-hub', system: 'settings-hub', help: 'help' }
+@@ -583,7 +568,6 @@ const actionHandlers = computed(() => ({
+   doctor: () => jumpNav.go('doctor', { autostart: true }),
+   resetSettings: () => jumpNav.go('reset'),
+   // 反馈: the form of MErrorHost, which this shell mounts (an embedded frame has no such shell); 帮助与关于 has the same row
+-  feedback: () => { useErrors().reportFeedback() },
+   setupGuide: reopenGuide,
+   quitHost: async () => { try { await apiFetch('/api/boom') } catch { /* the host stops before it answers */ } },
+   openDesktop: () => openBigScreenOnHost().catch((e) => { connectNotice.value = `${homeTexts(String(uiLocale.value)).openDesktopFailed}${e?.message ? `: ${e.message}` : ''}` }),
 diff --git a/tools/sparxie-launch/Program.cs b/tools/sparxie-launch/Program.cs
 index 359a183..5a9c200 100644
 --- a/tools/sparxie-launch/Program.cs

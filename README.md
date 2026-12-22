@@ -1,4 +1,4 @@
-# Foundation Sunshine · parche de privacidad
+# Parche de EternalSunshine 1.0.0
 
 Este repositorio aplica tres parches al [host original](https://github.com/AlkaidLab/foundation-sunshine/tree/6b66314222bea5d8ac6ed4fbf4adecedde7d1a9d), al [panel Tauri original](https://github.com/AlkaidLab/foundation-panel/tree/46a7339b407842aaffffa24d772335edb8264f41) y a [foundation-ui](https://github.com/AlkaidLab/foundation-ui/tree/b7faf803ba1beed9327bbcf4bbc78f2d80082a41). La interfaz Vue, el servidor C++, los idiomas y el protocolo de streaming provienen de AlkaidLab.
 
@@ -10,6 +10,12 @@ El flujo compila el panel de escritorio en Rust y Vue con la revisión que el ho
 
 Se intentan descargar los controladores públicos al compilar. Si falta alguno, el ZIP puede generarse sin él. RTX Video HDR requiere el SDK privado y queda desactivado. El paquete se genera sin firma y sin instalador.
 
+## Actualizaciones y publicación
+
+En **Actions → Sunshine privado para Windows x64 → Run workflow**, selecciona **main**. La casilla **Publicar EternalSunshine 1.0.0** está desmarcada de forma predeterminada. Al marcarla, un trabajo separado publica el ZIP verificado y su SHA-256 con la etiqueta estable v1.0.0. El proceso rechaza una etiqueta ya existente. Los envíos a main solo generan el artefacto.
+
+El panel y la web comprueban la versión del parche al solicitarlo en [GitHub Releases](https://github.com/Wildlx3/sunshinev-modificado/releases). Solo se admiten versiones estables de tres números. La API anónima no puede leer un repositorio privado. En ese caso el panel abre Releases en el navegador y la web ofrece el enlace. Inicia sesión con una cuenta que tenga acceso para comparar y descargar el ZIP. La aplicación no guarda credenciales de GitHub ni instala automáticamente paquetes del proyecto base.
+
 ## Caché de compilación
 
 La primera ejecución compila y guarda el panel, sus dependencias de Rust y hasta 2 GB de objetos de C y C++. Las siguientes consultan estas cachés antes de compilar. En el resumen de Actions se indica si se recuperó el panel y cuántas compilaciones aprovechó ccache. Las pruebas, el enlace del servidor, la creación del ZIP y su verificación siguen ejecutándose.
@@ -19,14 +25,14 @@ El panel se reutiliza al coincidir la versión de la imagen de Windows, el flujo
 ## Alcance
 
 - El panel mantiene la interfaz, el asistente, los controles para dispositivos, el emparejamiento QR, la barra de herramientas, la sincronización del portapapeles y la recuperación de WebView2. Se quitan el envío de eventos, el informe de estadísticas del portapapeles, la subida de volcados y las consultas periódicas de respuestas o actividad de GitHub.
-- El panel sólo busca actualizaciones cuando se lo pides. Al abrir ControllerMeta, la notificación permite buscar una actualización de esa herramienta. **Instalar o reparar con paquetes oficiales puede reemplazar la versión modificada.** Para actualizar la edición privada, compila los parches de nuevo.
+- La comprobación del parche es manual. ControllerMeta conserva su consulta independiente a petición.
 - Las tarjetas de clientes usan datos locales. Al pedir los archivos de un cliente, incluso mediante un enlace directo a su ficha, se consulta su versión en www.alkaidlab.com. El panel comparte la respuesta para evitar consultas repetidas. La página de presentación conserva un enlace al historial de estrellas y un botón para buscar versiones.
-- Al abrir ajustes se comprueba localmente si existe una clave de MirrorChyan. La validación remota se hace al guardarla o comprobarla. ControllerMeta consulta la API de GitHub y usa el enlace de la publicación oficial. Se respeta el proxy del sistema. Si GitHub está bloqueado, la descarga puede fallar porque se retiraron los intermediarios automáticos.
+- ControllerMeta consulta la API de GitHub y usa el enlace de la publicación oficial. Se respeta el proxy del sistema. Si GitHub está bloqueado, la descarga puede fallar porque se retiraron los intermediarios automáticos.
 - Las frases de la mascota se leen del proyecto. El flujo descarga la imagen de la mascota durante la compilación y verifica su SHA-256. Si la imagen cambia o falla la descarga, se usa el dibujo de respaldo original. La aplicación no consulta el servidor de imágenes al abrirse ni cada media hora.
 
 - El host no inicia el servicio de estadísticas ni sus sondas. Quedan sin transporte los eventos, reportes de fallos, volcados, registros y capturas de diagnóstico. Sparxie Launch tampoco inicia su gestor de reportes. Los valores antiguos de consentimiento no reactivan estos envíos.
-- La web mantiene las vistas originales. No carga el emisor de eventos, los sondeos de respuestas ni los anuncios remotos. Se ocultan los interruptores de telemetría. Algunos botones de comentarios de la biblioteca original siguen visibles. El envío por telemetría no funciona en esta edición.
-- Al abrir la web se consulta la versión local. Una comprobación manual consulta las versiones del proyecto original en GitHub. Instalar una versión oficial por separado pierde los cambios del parche.
+- La web mantiene las vistas originales. No carga el emisor de eventos, los sondeos de respuestas ni los anuncios remotos. Se ocultan los interruptores de telemetría. Se retiraron los accesos a informes de errores, anuncios y solicitudes de estrellas. Se mantienen los diagnósticos locales.
+- Al abrir la web se consulta la versión local. La información de Foundation Sunshine se conserva en Acerca de junto con la versión del parche.
 - Se omite la búsqueda de arte de Sparxie al arrancar. Las reglas remotas de identificación de clientes, STUN y la comprobación externa de puertos quedan desactivados **por defecto**. Si migras una configuración, comprueba estos valores y reinicia el host.
 
 ```ini

@@ -1,3 +1,18 @@
+diff --git a/cmake/packaging/common.cmake b/cmake/packaging/common.cmake
+index 0b90d16..890bfa0 100644
+--- a/cmake/packaging/common.cmake
++++ b/cmake/packaging/common.cmake
+@@ -84,6 +84,10 @@ if(WIN32)
+ 
+     if(EXISTS "${GUI_DIR}/sunshine-gui.exe" AND
+        EXISTS "${GUI_DIR}/alkaidlab-plugin-stylus.dll")
++        install(FILES "${GUI_DIR}/LICENSE-foundation-panel.txt"
++                      "${GUI_DIR}/NOTICE-foundation-panel.md"
++                DESTINATION "${SUNSHINE_ASSETS_DIR}/gui"
++                COMPONENT gui)
+         install(PROGRAMS "${GUI_DIR}/sunshine-gui.exe"
+             DESTINATION "${SUNSHINE_ASSETS_DIR}/gui"
+             COMPONENT gui)
 diff --git a/src/config.cpp b/src/config.cpp
 index b4c1286..e68ce55 100644
 --- a/src/config.cpp

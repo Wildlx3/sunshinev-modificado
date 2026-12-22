@@ -1,0 +1,1102 @@
+diff --git a/src-tauri/src/client_fingerprint_rules.rs b/src-tauri/src/client_fingerprint_rules.rs
+index 677518d..9ee5adb 100644
+--- a/src-tauri/src/client_fingerprint_rules.rs
++++ b/src-tauri/src/client_fingerprint_rules.rs
+@@ -32,7 +32,7 @@ enum FetchResult {
+ }
+ 
+ fn remote_rules_enabled(value: Option<&str>) -> bool {
+-    value.map_or(true, |value| {
++    value.map_or(false, |value| {
+         matches!(
+             value.trim().to_ascii_lowercase().as_str(),
+             "enabled" | "true" | "yes" | "on" | "1"
+@@ -188,7 +188,7 @@ mod tests {
+ 
+     #[test]
+     fn parses_remote_rule_switch() {
+-        assert!(remote_rules_enabled(None));
++        assert!(!remote_rules_enabled(None));
+         assert!(remote_rules_enabled(Some("enabled")));
+         assert!(remote_rules_enabled(Some("TRUE")));
+         assert!(!remote_rules_enabled(Some("disabled")));
+diff --git a/src-tauri/src/clipboard.rs b/src-tauri/src/clipboard.rs
+index 0007013..fe0aa9f 100644
+--- a/src-tauri/src/clipboard.rs
++++ b/src-tauri/src/clipboard.rs
+@@ -1443,12 +1443,6 @@ fn supervise_once() {
+         return;
+     }
+ 
+-    // a run that goes on for days sends its statistics record once a day (the end of the run sends the last one)
+-    if health::due(now) {
+-        health::mark_sent();
+-        tauri::async_runtime::spawn(send_health_event());
+-    }
+-
+     // Watcher heartbeat: one INFO line every 5 minutes proving the watcher
+     // is cycling, so a silent watcher outage is visible in the 30-entry log
+     // buffer at export time.
+@@ -1721,7 +1715,6 @@ pub fn stop() {
+     if let Some(t) = sup {
+         t.abort();
+     }
+-    send_health_at_stop();
+     set_transport_state(TRANSPORT_STOPPED, None);
+     info!("clipboard sync agent stopped");
+ }
+@@ -1735,41 +1728,6 @@ pub fn set_enabled(enabled: bool) -> Result<(), String> {
+     }
+ }
+ 
+-/// The statistics record of the run (clipboard_health), through the host: its own sender owns the identity and the two choices, so a choice that is off sends nothing.
+-async fn send_health_event() {
+-    health::mark_sent();
+-    if !health::worth_sending() {
+-        return;
+-    }
+-    let body = serde_json::json!({
+-        "product": "panel",
+-        "version": env!("CARGO_PKG_VERSION"),
+-        "events": [health::health_event()],
+-    });
+-    let Ok(url) = get_sunshine_url().await else { return };
+-    let Ok(client) = create_https_client() else { return };
+-    let _ = client
+-        .post(format!("{}/api/telemetry/events", url.trim_end_matches('/')))
+-        .json(&body)
+-        .send()
+-        .await;
+-}
+-
+-/// The last record of a run, at its end: it waits at most 2 s, on a thread of its own (the caller may be inside a runtime).
+-fn send_health_at_stop() {
+-    if !health::worth_sending() {
+-        return;
+-    }
+-    let (done_tx, done_rx) = std::sync::mpsc::channel::<()>();
+-    std::thread::spawn(move || {
+-        tauri::async_runtime::block_on(async {
+-            let _ = tokio::time::timeout(Duration::from_secs(2), send_health_event()).await;
+-        });
+-        let _ = done_tx.send(());
+-    });
+-    let _ = done_rx.recv_timeout(Duration::from_millis(2500));
+-}
+-
+ fn agent_active() -> bool {
+     lock_agent().enabled
+ }
+diff --git a/src-tauri/src/crash/mod.rs b/src-tauri/src/crash/mod.rs
+index fb409b4..1d36b9b 100644
+--- a/src-tauri/src/crash/mod.rs
++++ b/src-tauri/src/crash/mod.rs
+@@ -1,15 +1,4 @@
+-//! Crash, panic and WebView2-failure capture for the panel; the upload of what it wrote (telemetry v1, `POST /v1/crash`).
+-//!
+-//! * A Rust panic leaves a meta (kind "panic"): the code location (file name and line, never the message: it may carry free text) as the
+-//!   first frame, then the stack as module + offset. The panic hook then hands over to the one that was there.
+-//! * A native crash (access violation, stack overflow, heap corruption, an abort of the C runtime) writes a minidump (threads, their stacks
+-//!   and what they point at; no full memory) and a meta, from a worker thread made at start, like the host does (`src/crash/` of the host).
+-//! * A failure of a WebView2 process (`ProcessFailed`) is recorded as kind "panic" with the failure kind and exit code as its one frame.
+-//!
+-//! Reports go to `%LOCALAPPDATA%\AlkaidLab\Sunshine Panel\crashes\pending` (the install folder is not writable by a standard user). They are
+-//! sent on the next start and every 30 minutes while error reports are on (`telemetry_errors` of the host's sunshine.conf, default on), with
+-//! the host's install id (`<config>/telemetry/install_id`); at most 20 stay, none is kept once error reports are turned off, and nothing here
+-//! waits on anything the panel needs to start.
++//! Keep WebView recovery local. Never capture or upload crash reports.
+ 
+ mod asked;
+ pub(crate) mod fallback;
+@@ -18,7 +7,6 @@ mod logscrub;
+ mod meta;
+ mod recover;
+ mod redact;
+-mod upload;
+ #[cfg(windows)]
+ mod win;
+ 
+@@ -26,10 +14,10 @@ mod win;
+ pub(crate) use win::register_webview_failures;
+ 
+ use meta::{Frame, MetaInput};
+-use std::path::{Path, PathBuf};
++use std::path::PathBuf;
+ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+ use std::sync::{Mutex, OnceLock};
+-use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++use std::time::{Instant, SystemTime, UNIX_EPOCH};
+ 
+ pub(crate) struct State {
+     pub pending: PathBuf,
+@@ -40,7 +28,6 @@ pub(crate) struct State {
+ }
+ 
+ static STATE: OnceLock<State> = OnceLock::new();
+-static ENABLED: AtomicBool = AtomicBool::new(true);
+ static PANIC_REPORTS: AtomicUsize = AtomicUsize::new(0);
+ /// A report of an earlier run was waiting when this run started: the previous run failed. Told to the person once (`take_recovered`, the window asks for it when it is up).
+ static RECOVERED: AtomicBool = AtomicBool::new(false);
+@@ -71,26 +58,13 @@ pub(crate) fn state() -> Option<&'static State> {
+ 
+ /// Whether error reports may be written and sent right now.
+ pub(crate) fn enabled() -> bool {
+-    ENABLED.load(Ordering::Relaxed)
++    false
+ }
+ 
+ pub(crate) fn unix_now() -> i64 {
+     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+ }
+ 
+-fn read_conf(config_dir: &Path) -> String {
+-    std::fs::read_to_string(config_dir.join("sunshine.conf")).unwrap_or_default()
+-}
+-
+-/// Re-reads the consent; turning error reports off removes what is waiting.
+-fn refresh_consent() {
+-    let Some(state) = STATE.get() else { return };
+-    let on = meta::errors_enabled(&read_conf(&state.config_dir));
+-    if ENABLED.swap(on, Ordering::Relaxed) && !on {
+-        meta::clear_pending(&state.pending);
+-    }
+-}
+-
+ #[cfg(windows)]
+ fn os_version() -> String {
+     use winreg::RegKey;
+@@ -168,51 +142,13 @@ fn on_panic(info: &std::panic::PanicHookInfo<'_>) {
+     record("panic", "panic", &frames);
+ }
+ 
+-fn uploader() {
+-    let delay = std::env::var("SUNSHINE_CRASH_UPLOAD_DELAY_S").ok().and_then(|v| v.parse::<u64>().ok()).unwrap_or(20);
+-    std::thread::sleep(Duration::from_secs(delay));
+-    let Ok(runtime) = tokio::runtime::Builder::new_current_thread().enable_all().build() else { return };
+-    let mut next_upload = Instant::now();
+-    loop {
+-        refresh_consent();
+-        if enabled() && Instant::now() >= next_upload {
+-            if let Some(state) = STATE.get() {
+-                let conf = read_conf(&state.config_dir);
+-                if let Some(id) = meta::read_install_id(&state.config_dir) {
+-                    runtime.block_on(upload::upload_pending_once(&state.pending, &meta::endpoint(&conf), &id));
+-                }
+-            }
+-            // the regular period, or what the service asked for (Retry-After) or the backoff after a failure
+-            next_upload = Instant::now() + upload::next_wait(Duration::from_secs(30 * 60));
+-        }
+-        std::thread::sleep(Duration::from_secs(30));
+-    }
+-}
+-
+-/// Installs the capture and starts the uploader. Call once, early in `main`.
++/// Retain local context for WebView recovery and leave any old pending files alone.
+ pub(crate) fn install(version: &str, config_dir: PathBuf) {
+     let pending = pending_dir();
+-    let _ = std::fs::create_dir_all(&pending);
+-    // before the uploader starts: what is waiting here was written by an earlier run
+-    let (ask, left) = asked::unasked_at_start(&pending);
+-    RECOVERED.store(ask, Ordering::SeqCst);
+-    if let Ok(mut slot) = LEFT_BEHIND.lock() {
+-        *slot = left;
+-    }
+     let state = State { pending, config_dir, version: version.to_string(), os_version: os_version(), started: Instant::now() };
+     if STATE.set(state).is_err() {
+         return;
+     }
+-    refresh_consent();
+-    let previous = std::panic::take_hook();
+-    std::panic::set_hook(Box::new(move |info| {
+-        on_panic(info);
+-        previous(info);
+-    }));
+-    #[cfg(windows)]
+-    win::install();
+-    // 8 MiB: the first upload (TLS through SSPI, multipart bodies, a runtime of its own) overflowed the 2 MiB default twice on one machine, 20 seconds after the start
+-    let _ = std::thread::Builder::new().name("crash-upload".into()).stack_size(8 * 1024 * 1024).spawn(uploader);
+     run_test_switch();
+ }
+ 
+diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
+index 0e22944..c604633 100644
+--- a/src-tauri/src/main.rs
++++ b/src-tauri/src/main.rs
+@@ -275,8 +275,6 @@ fn main() {
+             game_session::get_game_stats,
+             game_session::focus_running_game,
+             toolbar::create_toolbar_window,
+-            commands::fetch_speech_phrases,
+-            commands::fetch_remote_bytes,
+             commands::ai_api_proxy,
+             commands::capture_screenshot,
+             desktop_settings::get_desktop_settings,
+diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
+index a321545..01cb56f 100644
+--- a/src-tauri/src/update.rs
++++ b/src-tauri/src/update.rs
+@@ -3780,7 +3780,7 @@ pub fn init_update_preferences(app: &tauri::AppHandle) -> Result<(), Box<dyn std
+ 
+ /// 启动清理和自动更新检查；偏好状态由 `init_update_preferences` 独立初始化。
+ pub fn start_update_checker<R: Runtime + 'static>(
+-    app: &tauri::AppHandle<R>,
++    _app: &tauri::AppHandle<R>,
+ ) -> Result<(), Box<dyn std::error::Error>> {
+     if UPDATE_CHECKER_STARTED.set(()).is_err() {
+         debug!("更新检查器已启动，跳过重复初始化");
+@@ -3790,13 +3790,7 @@ pub fn start_update_checker<R: Runtime + 'static>(
+     // 在启动时清理旧的安装包（在检查更新之前）
+     cleanup_old_installers();
+ 
+-    // 延迟自动检查更新：主要是等待主窗口/前端就绪（偏好已在后端启动时加载）
+-    let app_clone = app.clone();
+-    tauri::async_runtime::spawn(async move {
+-        tokio::time::sleep(tokio::time::Duration::from_secs(2)).await;
+-        check_for_updates_on_startup(app_clone);
+-    });
+-
++    // Keep cleanup and manual update commands, with no startup request.
+     Ok(())
+ }
+ 
+diff --git a/src/renderer/components/SidebarMenu.vue b/src/renderer/components/SidebarMenu.vue
+index 7b737b9..24cba79 100644
+--- a/src/renderer/components/SidebarMenu.vue
++++ b/src/renderer/components/SidebarMenu.vue
+@@ -65,7 +65,7 @@
+         <MAnnouncementPage v-else-if="entry.id === ROUTES.ANNOUNCEMENTS" :items="announcements.list.value" :locale="locale" :acked-at="ackedAt" :open-id="entry.params?.id || ''" :on-refresh="() => announcements.refresh(true)" @dismiss="announcements.dismiss" @read="announcements.read" @open-url="actions_openExternal" @back="back" />
+         <DevHub v-else-if="entry.id === ROUTES.DEV_HUB" :locale="locale" :pages="devHubPages" @open="(p) => openRoute(p.route)" />
+         <DeveloperPages v-else-if="DEV_PAGES.includes(entry.id)" :key="entry.id" :page="entry.id" :locale="locale" :version="currentVersion" :consent="telemetry.consent.value" :consent-ready="telemetry.loaded.value" :error-context="errorContext" :simulate-host="simulateHost" @disabled="leaveDeveloper" @notify="(text) => useNotify().snack(text)" />
+-        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :preview-loader="() => panelTelemetry.preview()" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" :on-refresh="() => announcements.refresh(true)" :consent="telemetry.consent.value" @consent="telemetry.answer" :errors="telemetry.errors.value" @errors="telemetry.setErrors" support-link @open-update-source="router.navigate(ROUTES.PANEL_SETTINGS)" :include-prerelease="includePrerelease" @channel-change="setIncludePrerelease" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
++        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" :on-refresh="() => announcements.refresh(true)" support-link @open-update-source="router.navigate(ROUTES.PANEL_SETTINGS)" :include-prerelease="includePrerelease" @channel-change="setIncludePrerelease" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
+         <SyncSettingsPage
+           v-else-if="entry.id === ROUTES.SYNC_FEATURES"
+           :clipboard-sync-enabled="clipboardSyncEnabled"
+@@ -158,12 +158,10 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
+ import { installMenuPopup } from '../composables/menuPopup.js'
+ import { installSearchShortcut } from '../composables/searchShortcut.js'
+ import { installTrayTheme } from '../composables/trayTheme.js'
+-import { announcementTexts, feedbackTexts, MFeedbackButton, openFeedbackHere, askDevReport, devReport, DevSimChip, MContextProvider, contextTexts, pinSpecForPage, pinTexts, useTelemetryConsent, MErrorHost, installErrorHandlers, setErrorContext, startAutoReport, reportHostStop, reportHostHung, dismissHostHung, useNotify, useSystemNotices, useFeedbackReplies, MStatusBell, connectTexts, guideTexts, filterHash, MConnectDialog, MPairPrompt, pinToHome, unpinFromHome, isPinnedOnHome, createPairingPending, MSnackbar, useConnectDialog, MAnnouncementButton, MAnnouncementPage, MAnnouncementPopup, ackedAt, useAnnouncements, MCaption, MCoachMarks, MRemoteWindow, MUnifiedSearch, useUnifiedSearch, searchTexts, actionDocs, settingDocs, clientDocs, appDocs, tileDocs, addTileToHome, MHostOffline, useHostConnection, MSheet, MGroup, MItem, MSupportSheet, MBrand, MScene, MNavList, resetTexts, MCaptionVersion, MCaptionBack, MBackChip, useCaptionRoom, createJumpHistory, useBackVariant, showsButton, showsChip, captionTexts, MIconButton, MIcon, MContextMenu, aboutTexts, statusTexts, diagnosticsTexts, doctorTexts, useAnnouncementBadge, useSettingsList, useAppearance, registerModeHandler, MSponsorButton, scopeRecent, hostRecentKey, useErrors, useDeveloperMode, useDialogs, DevReportHost, DevHub, devmodeTexts, useDevActivity } from 'foundation-ui/vue'
++import { announcementTexts, feedbackTexts, MFeedbackButton, openFeedbackHere, askDevReport, devReport, DevSimChip, MContextProvider, contextTexts, pinSpecForPage, pinTexts, useTelemetryConsent, MErrorHost, installErrorHandlers, setErrorContext, reportHostStop, reportHostHung, dismissHostHung, useNotify, useSystemNotices, MStatusBell, connectTexts, guideTexts, filterHash, MConnectDialog, MPairPrompt, pinToHome, unpinFromHome, isPinnedOnHome, createPairingPending, MSnackbar, useConnectDialog, MAnnouncementButton, MAnnouncementPage, MAnnouncementPopup, ackedAt, useAnnouncements, MCaption, MCoachMarks, MRemoteWindow, MUnifiedSearch, useUnifiedSearch, searchTexts, actionDocs, settingDocs, clientDocs, appDocs, tileDocs, addTileToHome, MHostOffline, useHostConnection, MSheet, MGroup, MItem, MSupportSheet, MBrand, MScene, MNavList, resetTexts, MCaptionVersion, MCaptionBack, MBackChip, useCaptionRoom, createJumpHistory, useBackVariant, showsButton, showsChip, captionTexts, MIconButton, MIcon, MContextMenu, aboutTexts, statusTexts, diagnosticsTexts, doctorTexts, useAnnouncementBadge, useSettingsList, useAppearance, registerModeHandler, MSponsorButton, scopeRecent, hostRecentKey, useErrors, useDeveloperMode, useDialogs, DevReportHost, DevHub, devmodeTexts, useDevActivity } from 'foundation-ui/vue'
+ import { developerOverlays, developerTexts, DEFAULT_FLAGS } from 'foundation-ui/developer'
+-import { SOURCE_KEY, afterCheck, afterOpened, noticeView, readNotice, writeNotice } from 'foundation-ui/update'
++import { afterCheck, afterOpened, noticeView, readNotice, writeNotice } from 'foundation-ui/update'
+ import { updateTile, noticeAfterTile, helpTileTexts, aboutLine } from 'foundation-ui/help-tiles'
+-import { createPanelTelemetry } from '../composables/panelTelemetry.js'
+-import { panelVersion } from '../composables/panelVersion.js'
+ import { SEARCH_INDEX } from '@settings-data'
+ import { settingsHash } from 'foundation-ui/settings/index.js'
+ import { settingsLabel } from '../composables/settingsLabel.js'
+@@ -316,7 +314,7 @@ useSystemNotices({
+   update: () => ({ state: updateInfo.value && !updateInfo.value.is_latest ? 'available' : '', next: updateInfo.value?.version || '' }),
+ })
+ // the developers' answers to the feedback this window sent go to the same status button (and open in the sheet DevReportHost draws)
+-useFeedbackReplies({ locale })
++
+ const sponsorSections = computed(() => [
+   { title: t.value.m3e.home.sponsorTitle, items: SPONSORS.map((x) => ({ id: x.id, icon: 'favorite', title: x.label, url: sponsorUrl(x, locale.value) })) },
+   { items: [{ id: 'star', icon: 'star', title: t.value.m3e.home.star, url: 'https://github.com/AlkaidLab/foundation-sunshine' }, { id: 'qq', icon: 'groups', title: t.value.m3e.home.qq, url: 'https://qm.qq.com/q/AfMQoyKrkc' }] },
+@@ -468,21 +466,7 @@ function simulateHost(kind) {
+ }
+ const back = () => nav.pop()
+ // the way out of the error surface: the previous page, or the overview when there is none
+-// The choice about usage counts and error information: the host keeps it, the Web UI and this window agree; both are on by default, nobody is asked (the first run tells once), changed in 关于 › 隐私
+-const telemetryApi = { getJson: async (path) => (await fetch(`${String((await sunshine.getProxyUrl()) || '').replace(/\/$/, '')}${path}`)).json(), postJson: async (path, body) => (await fetch(`${String((await sunshine.getProxyUrl()) || '').replace(/\/$/, '')}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() }
+-const telemetry = useTelemetryConsent({ api: telemetryApi })
+-// Usage counts, experience numbers and errors (telemetry v1): handed to the host, which owns the two choices, the identity and the queue; one page time per route change
+-const panelTelemetry = createPanelTelemetry({
+-  getBase: async () => sunshine.getProxyUrl(),
+-  getVersion: panelVersion,
+-  // the source the last download really came from, else the setting (the native side never answers empty); outside the app: the remembered choice
+-  getUpdateSource: async () => { try { return String(await invoke('get_update_source_used')) } catch { try { return localStorage.getItem(SOURCE_KEY) || 'auto' } catch { return 'auto' } } },
+-  // why the chosen source (Mirror酱) was not the one used in the last download: version_lag, cdk_invalid, quota, network, no_cdk; empty when it was used or not chosen
+-  getUpdateSourceMiss: async () => { try { return String(await invoke('get_update_source_miss')) } catch { return '' } },
+-})
+-watch(() => nav.current.value, (page) => { if (page) panelTelemetry.page(String(page)) }, { immediate: true })
+-// the first-run guide counts its steps through the same sender (guide_funnel; usage statistics choice)
+-provide('guideFunnel', (props) => panelTelemetry.sender.track.guideFunnel(props))
++const telemetry = useTelemetryConsent()
+ const errorBack = () => { if (nav.canPop.value) nav.pop(); else router.navigate(ROUTES.HOME) }
+ const osName = () => (typeof navigator === 'undefined' ? '' : String(navigator.userAgentData?.platform || navigator.platform || ''))
+ // the last host log lines go along with a report (scrubbed by buildReport): read once at start, as the Web UI does
+@@ -522,7 +506,7 @@ const railLabel = (id) => (id === 'developer' ? devmodeTexts(locale.value).rail
+ // Developer mode (seven taps on the version in 关于): the row of 开发者选项 in 系统, and the overlays the page chose, applied at start
+ const developerMode = useDeveloperMode()
+ const devActivity = useDevActivity() // the dot of the 开发者 rail: something new in the host's repository since the last look at Issue 与 PR
+-watch(developerMode.enabled, (on) => { if (on) { developerOverlays(); devActivity.start() } else if (!on) { devActivity.stop(); developerOverlays().set({ ...DEFAULT_FLAGS }); if (nav.rail.value === 'developer') leaveDeveloper() } }, { immediate: true })
++watch(developerMode.enabled, (on) => { if (on) { developerOverlays() } else if (!on) { devActivity.stop(); developerOverlays().set({ ...DEFAULT_FLAGS }); if (nav.rail.value === 'developer') leaveDeveloper() } }, { immediate: true })
+ const runtimeView = computed(() => ({ ...runtime, developer: developerMode.enabled.value, dev: devmodeTexts(locale.value), developerTitle: developerTexts(locale.value).title, rtssInstalled: rtssInstalled.value === true, lines: settingsList.lines.value, statusTitle: statusTexts(locale.value).title, serviceTitle: serviceTexts(locale.value).title, diagTitle: diagnosticsTexts(locale.value).title, doctorTitle: doctorTexts(locale.value).title, resetTitle: resetTexts(locale.value).title }))
+ const listItems = (id) => pageItems(t.value, id, runtimeView.value)
+ // The stream settings are the shared model (categories in groups with a live line, search of every setting, recently used)
+@@ -689,7 +673,7 @@ onMounted(async () => {
+   } catch { /* not in the app window */ }
+ })
+ onBeforeUnmount(() => { pairing.stop(); window.removeEventListener('message', onFramePin); if (unlistenConnect) unlistenConnect(); if (unlistenFeedback) unlistenFeedback(); if (unlistenShowMessage) unlistenShowMessage(); stopCrashWatch?.(); removeErrorHandlers?.() })
+-onMounted(async () => { removeErrorHandlers = installErrorHandlers({ app: shellApp }); startAutoReport({ context: errorContext }); void refreshLogs(); void panelTelemetry.start({ startMs: typeof performance !== 'undefined' ? performance.now() : undefined }); await telemetry.refresh() })
++onMounted(async () => { removeErrorHandlers = installErrorHandlers({ app: shellApp }); void refreshLogs(); await telemetry.refresh() })
+ // what the buttons of 日志与诊断 do, from the search: the same host calls, the answer in the snackbar
+ const hostAction = async (path, doneText, method = 'POST') => {
+   try {
+diff --git a/src/renderer/components/feedbackEntry.test.js b/src/renderer/components/feedbackEntry.test.js
+index 268c952..098d33e 100644
+--- a/src/renderer/components/feedbackEntry.test.js
++++ b/src/renderer/components/feedbackEntry.test.js
+@@ -43,17 +43,15 @@ test('the tray menu opens the feedback panel, and a crash left by the previous r
+   for (const word of ['反馈问题…', 'Send feedback…', 'フィードバックを送る…']) assert.ok(rust('tray.rs').includes(`feedback: "${word}"`), word)
+   assert.match(rust('main.rs'), /commands::crash_recovered_ask,/)
+   assert.match(rust('commands.rs'), /pub fn crash_recovered_ask\(\) -> bool \{\s*crate::crash::take_recovered\(\)/)
+-  assert.match(rust('crash/mod.rs'), /let \(ask, left\) = asked::unasked_at_start\(&pending\);\s*RECOVERED\.store\(ask, Ordering::SeqCst\);[\s\S]*spawn\(uploader\)/, 'the flag is set before the uploader can remove what is waiting, and only for a report not asked about yet')
++  assert.doesNotMatch(rust('crash/mod.rs'), /mod upload;|unasked_at_start/)
+   assert.match(rust('crash/mod.rs'), /pub\(crate\) fn take_recovered\(\) -> bool \{\s*RECOVERED\.swap\(false, Ordering::SeqCst\)\s*\}/, 'asking records nothing: a program that ends before the answer asks again')
+   assert.match(rust('crash/mod.rs'), /pub\(crate\) fn mark_answered\(\)[\s\S]*asked::answered\(/, 'the answer is what is recorded: a report that stays pending (upload failed) does not bring the question back')
+   assert.match(rust('main.rs'), /commands::crash_recovered_answered,/)
+   assert.match(side, /watch\(\(\) => devReport\.decision, \(now, was\) => \{ if \(was === 'crash' && !now\) invoke\('crash_recovered_answered'\)/)
+ })
+ 
+-test('the developers\' answers to the feedback of this window go to the status button of the caption bar, once the window is up', () => {
++test('no background feedback requests in the panel', () => {
+   const side = read('./SidebarMenu.vue')
+-  assert.match(side, /import \{[^}]*useFeedbackReplies[^}]*\} from 'foundation-ui\/vue'/)
+-  assert.equal((side.match(/useFeedbackReplies\(\{ locale \}\)/g) || []).length, 1, 'asked from one place')
+-  assert.ok(side.indexOf('useSystemNotices({') < side.indexOf('useFeedbackReplies({ locale })'), 'after the component notices that share the bell')
++  assert.doesNotMatch(side, /useFeedbackReplies/)
+   assert.match(side, /<DevReportHost :locale="locale" \/>/, 'the sheet of an answer is drawn by the host that draws the feedback panel')
+ })
+diff --git a/src/renderer/components/feedbackSend.test.js b/src/renderer/components/feedbackSend.test.js
+index edce8cc..dbd1a0b 100644
+--- a/src/renderer/components/feedbackSend.test.js
++++ b/src/renderer/components/feedbackSend.test.js
+@@ -9,7 +9,7 @@ test('the panel mounts the one report surface, and its reports carry the last ho
+   assert.match(shell, /<MErrorHost[^\n]*:open-url="actions_openExternal"/, 'the GitHub way out opens in the browser of the person')
+   assert.match(shell, /const refreshLogs = async \(\) => \{\s+try \{\s+const text = await hostData\.logTail\(/, 'the shell reads the host log')
+   assert.match(shell, /logs: String\(recentLogText\.value \|\| ''\)\.split\('\\n'\)\.slice\(-40\)\.join\('\\n'\)/, 'forty lines go into the report context (buildReport scrubs them)')
+-  assert.match(shell, /startAutoReport\(\{ context: errorContext \}\); void refreshLogs\(\)/)
++  assert.doesNotMatch(shell, /startAutoReport/)
+ })
+ 
+ test('the diagnostics page is the shared one, so its feedback row sends through the same surface', () => {
+diff --git a/src/renderer/components/hostLost.test.js b/src/renderer/components/hostLost.test.js
+index 1ef43c4..46dfa0a 100644
+--- a/src/renderer/components/hostLost.test.js
++++ b/src/renderer/components/hostLost.test.js
+@@ -4,9 +4,9 @@ import fs from 'node:fs'
+ 
+ const shell = fs.readFileSync(new URL('./SidebarMenu.vue', import.meta.url), 'utf8')
+ 
+-test('the panel shows the 「Sunshine 意外停止」 surface when the host stops without being asked, and starts the automatic report', () => {
++test('the panel shows the 「Sunshine 意外停止」 surface when the host stops without being asked, without automatic reporting', () => {
+   assert.match(shell, /onLost: \(\{ at \}\) => reportHostStop\(\{ at \}\)/)
+-  assert.match(shell, /startAutoReport\(\{ context: errorContext \}\)/)
++  assert.doesNotMatch(shell, /startAutoReport/)
+   assert.match(shell, /setErrorContext\(errorContext\)/)
+   assert.match(shell, /<MErrorHost[^>]*:restart="\(\) => hostConn\.restart\('service'\)"/, 'the restart of a host that does not answer is the way out')
+ })
+diff --git a/src/renderer/components/m3e/AboutPage.vue b/src/renderer/components/m3e/AboutPage.vue
+index 18c0a05..16873db 100644
+--- a/src/renderer/components/m3e/AboutPage.vue
++++ b/src/renderer/components/m3e/AboutPage.vue
+@@ -7,7 +7,6 @@
+ <script setup>
+ import { computed, onMounted, ref } from 'vue'
+ import { MAbout } from 'foundation-ui/vue'
+-import { channelOfVersion, fetchReleaseMetadata } from 'foundation-ui/update'
+ import { SPONSORS } from '../../config/sponsors.js'
+ import DeveloperOptions from './DeveloperOptions.vue'
+ import { sunshine } from '../../tauri-adapter.js'
+@@ -52,12 +51,8 @@ async function runCheck() {
+   failed.value = false
+   try { failed.value = !(await props.check()); if (!failed.value) checkedAt.value = Date.now() } finally { checking.value = false }
+ }
+-// The channel and the build time are what the host recorded when it was built (its build identity, read from sunshine.exe without a
+-// request). Only a host that predates the identity falls back to the public release metadata for its version; then unknown builds show none.
+ onMounted(async () => {
+   try { build.value = await sunshine.getBuildInfo() } catch { build.value = null }
+-  if (build.value) return
+-  try { const result = await fetchReleaseMetadata(); if (result.ok) channel.value = channelOfVersion(result.metadata, props.currentVersion) } catch { /* no channel is shown */ }
+ })
+ defineExpose({ runCheck })
+ </script>
+diff --git a/src/renderer/composables/hostConnecting.test.js b/src/renderer/composables/hostConnecting.test.js
+index 63e059c..8bca9f8 100644
+--- a/src/renderer/composables/hostConnecting.test.js
++++ b/src/renderer/composables/hostConnecting.test.js
+@@ -35,10 +35,10 @@ test('the shell reads the host through hostData only (the module the dedicated h
+   assert.match(module, /probe: \(timeoutMs\) => sunshine\.probeHost\(timeoutMs\)/); assert.match(module, /peek\(topic\)/)
+ })
+ 
+-test('nobody is asked about usage statistics: the shell has no question, no quiet-moment prompt, and 关于 › 隐私 holds both switches', () => {
++test('nobody is asked about usage statistics: the shell has no question, no quiet-moment prompt, and the disabled switches stay hidden', () => {
+   const shell = read('../components/SidebarMenu.vue')
+   assert.doesNotMatch(shell, /MTelemetryConsent|askWhenQuiet|consentOpen/)
+-  assert.match(shell, /:consent="telemetry\.consent\.value" @consent="telemetry\.answer" :errors="telemetry\.errors\.value" @errors="telemetry\.setErrors"/)
++  assert.doesNotMatch(shell, /:consent="telemetry\.consent\.value" @consent="telemetry\.answer" :errors="telemetry\.errors\.value" @errors="telemetry\.setErrors"/)
+ })
+ 
+ test('构建与组件: the panel asks the inventory of everything installed, and a failing command leaves the table to the panel row', async () => {
+diff --git a/src/renderer/composables/panelTelemetry.js b/src/renderer/composables/panelTelemetry.js
+deleted file mode 100644
+index c9b633c..0000000
+--- a/src/renderer/composables/panelTelemetry.js
++++ /dev/null
+@@ -1,55 +0,0 @@
+-import { createEventSender, installEventListeners, setReportTransport } from 'foundation-ui/telemetry'
+-
+-// Usage counts, experience numbers and errors of the control panel (telemetry v1, docs/privacy_telemetry.md). The panel hands its events to the host it controls (POST /api/telemetry/events through its
+-// local proxy) instead of sending them itself. Reason: the host already owns the two choices (config keys telemetry_consent and telemetry_errors), the install identity and the queue that survives a restart and
+-// an offline stretch; a second sender in the panel would need the same identity through GET /api/telemetry/identity, its own queue and its own consent check, and could disagree with the host about all three.
+-// When the host is not running there is nothing to send to and the panel has bigger problems than a statistic: the events are dropped after one retry.
+-// The sender and its rules are the library's (foundation-ui/telemetry events.js): fixed words and numbers only, scrubbed error text, each kind under its own choice.
+-export function createPanelTelemetry({ getBase, getVersion = async () => '', getUpdateSource = () => '', getUpdateSourceMiss = () => '', fetchFn = globalThis.fetch, win = globalThis.window, doc = globalThis.document, now } = {}) {
+-  const sender = createEventSender({
+-    product: 'panel',
+-    ...(now ? { now } : {}),
+-    post: async (body, { keepalive }) => {
+-      const base = String((await getBase()) || '').replace(/\/$/, '')
+-      if (!base) return { ok: false, status: 0 }
+-      return fetchFn(`${base}/api/telemetry/events`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), keepalive })
+-    },
+-  })
+-  // the reports the person sends by hand and the automatic issues travel the same way: to the host through the proxy
+-  setReportTransport((events) => sender.postNow(events))
+-  let removeListeners = () => {}
+-  return {
+-    sender,
+-    /** Once, when the shell is up: the version, the listeners, and the start of the panel (how long it took to show, and the update source setting). */
+-    async start({ startMs } = {}) {
+-      const offListeners = installEventListeners(sender, win, doc)
+-      const onErrorEvent = (event) => {
+-        const detail = event?.detail || {}
+-        sender.errorEvent({
+-          component: detail.component || 'panel',
+-          code: detail.code || 'unknown',
+-          severity: detail.severity || 'error',
+-        })
+-      }
+-      win?.addEventListener?.('foundation-error-event', onErrorEvent)
+-      removeListeners = () => {
+-        offListeners()
+-        win?.removeEventListener?.('foundation-error-event', onErrorEvent)
+-      }
+-      sender.setContext({ version: await getVersion() })
+-      sender.track.appStart({ startMs, updateSource: await getUpdateSource(), updateSourceMiss: await getUpdateSourceMiss() })
+-    },
+-    /** What the host would send next (GET /api/telemetry/preview): the records waiting and the fields every batch carries. For 关于 › 隐私 › 查看将发送的内容. */
+-    async preview() {
+-      const base = String((await getBase()) || '').replace(/\/$/, '')
+-      if (!base) throw new Error('no host')
+-      const response = await fetchFn(`${base}/api/telemetry/preview`)
+-      if (!response.ok) throw new Error(`http ${response.status}`)
+-      return response.json()
+-    },
+-    /** A page of the panel was opened (the id of the route). */
+-    page: (id) => sender.track.pageView(id),
+-    feature: (id) => sender.feature(`panel.${id}`),
+-    stop() { removeListeners(); return sender.flush({ keepalive: true }) },
+-  }
+-}
+diff --git a/src/renderer/composables/panelTelemetry.test.js b/src/renderer/composables/panelTelemetry.test.js
+index 76c249e..a2341c5 100644
+--- a/src/renderer/composables/panelTelemetry.test.js
++++ b/src/renderer/composables/panelTelemetry.test.js
+@@ -1,102 +1,31 @@
+ import test from 'node:test'
+ import assert from 'node:assert/strict'
+ import fs from 'node:fs'
+-import { createPanelTelemetry } from './panelTelemetry.js'
+ 
+ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
++const rust = (p) => read('../../../src-tauri/src/' + p)
+ 
+-test('the panel hands its events to the host through its proxy, in the contract shape', async () => {
+-  const calls = []
+-  const store = new Map()
+-  globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+-  globalThis.localStorage = { getItem: () => null, setItem: () => {} }
+-  try {
+-    const panel = createPanelTelemetry({
+-      getBase: async () => 'http://127.0.0.1:19999/', getVersion: async () => '1.4.0.1112.杂鱼', getUpdateSource: () => 'mirror',
+-      fetchFn: async (url, options) => { calls.push({ url, options, body: JSON.parse(options.body) }); return { ok: true, status: 200 } },
+-      win: { addEventListener() {}, removeEventListener() {} }, doc: undefined,
+-    })
+-    await panel.start({ startMs: 640.2 })
+-    panel.feature('pair_open')
+-    await panel.stop()
+-    assert.equal(calls.length, 1)
+-    assert.equal(calls[0].url, 'http://127.0.0.1:19999/api/telemetry/events')
+-    assert.equal(calls[0].options.method, 'POST'); assert.equal(calls[0].options.keepalive, true)
+-    const { product, version, events } = calls[0].body
+-    assert.equal(product, 'panel'); assert.equal(version, '1.4.0.1112.杂鱼')
+-    assert.deepEqual(events[0], { kind: 'usage', name: 'app_start', props: { cold: true, start_ms: 640, update_source: 'mirror' } })
+-    assert.deepEqual(events[1], { kind: 'usage', name: 'feature_used', props: { feature: 'panel.pair_open' } })
+-  } finally { delete globalThis.sessionStorage; delete globalThis.localStorage }
+-})
+-
+-test('no proxy yet, or a host that is away: nothing throws and nothing is kept for ever', async () => {
+-  globalThis.localStorage = { getItem: () => null, setItem: () => {} }
+-  try {
+-    let base = ''
+-    const panel = createPanelTelemetry({ getBase: async () => base, fetchFn: async () => { throw new Error('down') }, win: { addEventListener() {} }, doc: undefined })
+-    await panel.start()
+-    panel.feature('a')
+-    await assert.doesNotReject(panel.stop())
+-    base = 'http://127.0.0.1:1'
+-    panel.feature('b')
+-    await assert.doesNotReject(panel.stop())
+-  } finally { delete globalThis.localStorage }
+-})
+-
+-test('the panel shell starts it once, tells it the page, and the host is the single owner of identity and choices', () => {
++test('panel keeps local error handling without event senders or feedback polling', () => {
+   const shell = read('../components/SidebarMenu.vue')
+-  assert.match(shell, /createPanelTelemetry\(/)
+-  assert.match(shell, /panelTelemetry\.start\(/)
+-  assert.match(shell, /panelTelemetry\.page\(/)
+-  assert.match(shell, /SOURCE_KEY/)
+-  assert.doesNotMatch(shell, /firebase|google-analytics|gtag/i)
++  assert.match(shell, /installErrorHandlers/)
++  assert.doesNotMatch(shell, /panelTelemetry|startAutoReport|useFeedbackReplies|devActivity[.]start/)
++  assert.doesNotMatch(rust('crash/mod.rs'), /mod upload;|spawn[(]uploader|upload_pending_once/)
++  assert.match(rust('crash/mod.rs'), /fn enabled[(][)] -> bool [{]\s*false/)
++  assert.match(rust('crash/win.rs'), /fallback::remember/)
+ })
+ 
+-test('foundation-error-event forwards structured error codes without user text', async () => {
+-  const calls = []
+-  const listeners = new Map()
+-  const store = new Map()
+-  globalThis.sessionStorage = { getItem: (k) => store.get(k) ?? null, setItem: (k, v) => store.set(k, v) }
+-  globalThis.localStorage = { getItem: () => null, setItem: () => {} }
+-  try {
+-    const panel = createPanelTelemetry({
+-      getBase: async () => 'http://127.0.0.1:19999/',
+-      getVersion: async () => '1.0.8',
+-      fetchFn: async (_url, options) => { calls.push(JSON.parse(options.body)); return { ok: true, status: 200 } },
+-      win: {
+-        addEventListener(name, fn) { listeners.set(name, fn) },
+-        removeEventListener(name, fn) { if (listeners.get(name) === fn) listeners.delete(name) },
+-      },
+-      doc: undefined,
+-    })
+-    await panel.start({ startMs: 50 })
+-    listeners.get('foundation-error-event')?.({ detail: { component: 'usbip', code: 'usbip-setup-016.0xe0000247', severity: 'error' } })
+-    await panel.stop()
+-    const errorEvent = calls.flatMap((b) => b.events).find((e) => e.kind === 'error')
+-    assert.deepEqual(errorEvent, {
+-      kind: 'error',
+-      name: 'error',
+-      props: { component: 'usbip', code: 'usbip-setup-016.0xe0000247', severity: 'error', count: 1 },
+-    })
+-  } finally { delete globalThis.sessionStorage; delete globalThis.localStorage }
++test('clipboard agent retains transport without posting health statistics', () => {
++  const agent = rust('clipboard.rs')
++  assert.doesNotMatch(agent, /api\/telemetry|send_health_event|send_health_at_stop/)
++  assert.match(agent, /fn auto_start/)
++  assert.match(agent, /fn set_enabled/)
+ })
+ 
+-test('the update source of the start record comes from the native side, which never answers empty: the used source, else the setting', async () => {
+-  globalThis.sessionStorage = { getItem: () => null, setItem: () => {} }
+-  globalThis.localStorage = { getItem: () => null, setItem: () => {} }
+-  try {
+-    // the words of the contract: mirror, cnb, github, other (auto counts as other); the miss only when there is one
+-    for (const [native, wire] of [['mirror', 'mirror'], ['github', 'github'], ['cnb', 'cnb'], ['auto', 'other']]) {
+-      const calls = []
+-      const panel = createPanelTelemetry({
+-        getBase: async () => 'http://127.0.0.1:19999/', getVersion: async () => '1.0.0', getUpdateSource: async () => native, getUpdateSourceMiss: async () => (native === 'cnb' ? 'version_lag' : ''),
+-        fetchFn: async (url, options) => { calls.push(JSON.parse(options.body)); return { ok: true, status: 200 } },
+-        win: { addEventListener() {}, removeEventListener() {} }, doc: undefined,
+-      })
+-      await panel.start({ startMs: 100 })
+-      await panel.stop()
+-      assert.equal(calls[0].events[0].props.update_source, wire, native)
+-      assert.equal(calls[0].events[0].props.update_source_miss, native === 'cnb' ? 'version_lag' : undefined, native)
+-    }
+-  } finally { delete globalThis.sessionStorage; delete globalThis.localStorage }
++test('updates are manual and toolbar media is local', () => {
++  const update = rust('update.rs')
++  assert.doesNotMatch(update.slice(update.indexOf('pub fn start_update_checker<')), /check_for_updates_on_startup/)
++  assert.match(update, /check_for_updates_internal[(]true,/)
++  const toolbar = read('../toolbar/ToolbarApp.vue')
++  assert.doesNotMatch(toolbar, /assets[.]alkaidlab|fetch_remote_bytes|fetch_speech_phrases/)
++  assert.match(toolbar, /toolbar-spritesheet[.]webp/)
+ })
+diff --git a/src/renderer/composables/useTools.js b/src/renderer/composables/useTools.js
+index b387ad1..7bb2ba6 100644
+--- a/src/renderer/composables/useTools.js
++++ b/src/renderer/composables/useTools.js
+@@ -330,10 +330,14 @@ export function useTools() {
+       const status = await controllerMeta.getStatus()
+ 
+       if (status.installed) {
+-        // 已安装：先启动（不阻塞），然后后台检查更新
++        // 已安装：先启动，仅按需检查更新
+         try {
+           await controllerMeta.launch()
+-          ElMessage.success(formatMessage(t.value.controllerMeta.launched, { version: status.version ? ' ' + status.version : '' }))
++          ElNotification({
++            message: formatMessage(t.value.controllerMeta.launched, { version: status.version ? ' ' + status.version : '' }),
++            actionText: t.value.webStream.checkUpdate,
++            onClick: () => checkRelease(),
++          })
+         } catch (err) {
+           console.error('[ControllerMeta] launch failed:', err)
+           ElMessage.error(String(err).includes('ControllerMeta 未安装')
+@@ -341,8 +345,7 @@ export function useTools() {
+           return
+         }
+ 
+-        // 后台静默检查更新，不打扰用户
+-        ;(async () => {
++        async function checkRelease() {
+           try {
+             const release = await controllerMeta.checkRelease()
+             if (release?.download_url && status.version && compareVersion(release.version, status.version) > 0) {
+@@ -368,11 +371,13 @@ export function useTools() {
+                   }
+                 },
+               })
++            } else {
++              ElMessage.info(t.value.webStream.alreadyLatest)
+             }
+-          } catch (err) {
+-            console.warn('[ControllerMeta] 后台检查更新失败（静默）:', err)
++          } catch {
++            ElMessage.error(t.value.controllerMeta.downloadFailed)
+           }
+-        })()
++        }
+ 
+         return
+       }
+diff --git a/src/renderer/composables/useTools.test.js b/src/renderer/composables/useTools.test.js
+index 8caf409..c9b7679 100644
+--- a/src/renderer/composables/useTools.test.js
++++ b/src/renderer/composables/useTools.test.js
+@@ -13,7 +13,7 @@ const source = fs.readFileSync(new URL('./useTools.js', import.meta.url), 'utf8'
+   .replace(/import\('(@tauri-apps\/api\/[^']+)'\)/g, 'loadTauri("$1")')
+ 
+ function harness(messages = en, options = {}) {
+-  const calls = { dialogs: [], messages: [], urls: [], busy: [], downloads: [], launches: 0, statusCalls: 0, noticeCloses: 0, loadingCloses: 0 }
++  const calls = { dialogs: [], messages: [], urls: [], busy: [], downloads: [], launches: 0, statusCalls: 0, releaseChecks: 0, noticeCloses: 0, loadingCloses: 0 }
+   let progressListener
+   let unlistened = false
+   let api = null
+@@ -47,6 +47,7 @@ function harness(messages = en, options = {}) {
+         return { installed: options.installed || false, version: '1.0' }
+       },
+       checkRelease: async () => {
++        calls.releaseChecks += 1
+         if (options.releaseError) throw options.releaseError
+         return { download_url: 'https://example.com/tool.exe', version: '2.0', download_size: 1048576 }
+       },
+@@ -91,7 +92,10 @@ test('an update notice stands with its action and closes when the update lands;
+   const h = harness(en, { installed: true, duringDownload: () => { again = h.api.openGamepadTest() } })
+   await h.api.openGamepadTest()
+   await new Promise((resolve) => setTimeout(resolve, 10))
+-  const notice = h.calls.dialogs.find((dialog) => dialog.actionText)
++  assert.equal(h.calls.releaseChecks, 0)
++  await h.calls.dialogs.find((d) => d.actionText === en.webStream.checkUpdate).onClick()
++  assert.equal(h.calls.releaseChecks, 1)
++  const notice = h.calls.dialogs.find((dialog) => dialog.standing === 'controllermeta-update')
+   assert.equal(notice.actionText, en.controllerMeta.updateAction)
+   assert.equal(notice.duration, 0)
+   assert.equal(notice.standing, 'controllermeta-update')
+diff --git a/src/renderer/toolbar/ToolbarApp.vue b/src/renderer/toolbar/ToolbarApp.vue
+index 7428454..4dfdb91 100644
+--- a/src/renderer/toolbar/ToolbarApp.vue
++++ b/src/renderer/toolbar/ToolbarApp.vue
+@@ -81,7 +81,6 @@ let pixiApp = null
+ let spriteFrames = []
+ let currentSprite = null
+ let animationTimer = null
+-let initialSpriteRefreshTimer = null
+ let pixiModulePromise = null
+ let componentDisposed = false
+ 
+@@ -92,159 +91,13 @@ const loadPixi = async () => {
+   return pixiModulePromise
+ }
+ 
+-// 桌宠资源 URL
+-const SPRITESHEET_URL =
+-  'https://assets.alkaidlab.com/toolbar-spritesheet.webp'
+-const getSpritesheetRequestUrl = () => `${SPRITESHEET_URL}?t=${Date.now()}`
++import bundledPhrases from '../../../src-tauri/resources/speech-phrases.json'
+ const SPRITE_SCALE_FACTOR = 0.99
+ 
+-// IndexedDB 缓存配置
+-const DB_NAME = 'toolbar-cache'
+-const DB_VERSION = 2
+-const DB_STORE = 'resources'
+-const CACHE_KEY_SPRITE = 'spritesheet'
+-const LEGACY_CACHE_KEY_PHRASES = 'phrases'
+-const phraseCacheKey = (language) => `phrases:${language}`
+-
+-// 打开 IndexedDB
+-const openDB = () => {
+-  return new Promise((resolve, reject) => {
+-    const request = indexedDB.open(DB_NAME, DB_VERSION)
+-    request.onerror = () => reject(request.error)
+-    request.onsuccess = () => resolve(request.result)
+-    request.onupgradeneeded = (event) => {
+-      const db = event.target.result
+-      // v1→v2: 删除旧 store 'images'，创建新 'resources' store（含 ETag）
+-      if (db.objectStoreNames.contains('images')) {
+-        db.deleteObjectStore('images')
+-      }
+-      if (!db.objectStoreNames.contains(DB_STORE)) {
+-        db.createObjectStore(DB_STORE)
+-      }
+-    }
+-  })
+-}
+-
+-// 缓存读取（返回 { data, etag } 或 null）
+-const getCacheEntry = async (key) => {
+-  let db
+-  try {
+-    db = await openDB()
+-    const tx = db.transaction([DB_STORE], 'readonly')
+-    const store = tx.objectStore(DB_STORE)
+-    return await new Promise((resolve, reject) => {
+-      const request = store.get(key)
+-      request.onsuccess = () => {
+-        const entry = request.result
+-        if (!entry || !entry.data) return resolve(null)
+-        resolve(entry)
+-      }
+-      request.onerror = () => reject(request.error)
+-    })
+-  } catch (error) {
+-    console.warn('⚠️  IndexedDB 读取失败:', error)
+-    return null
+-  } finally {
+-    db?.close()
+-  }
+-}
+-
+-// 缓存写入（data + etag）
+-const setCacheEntry = async (key, data, etag) => {
+-  let db
+-  try {
+-    db = await openDB()
+-    const tx = db.transaction([DB_STORE], 'readwrite')
+-    const store = tx.objectStore(DB_STORE)
+-    await new Promise((resolve, reject) => {
+-      const request = store.put({ data, etag: etag || null }, key)
+-      request.onsuccess = () => resolve()
+-      request.onerror = () => reject(request.error)
+-    })
+-  } catch (error) {
+-    console.warn('⚠️  IndexedDB 写入失败:', error)
+-  } finally {
+-    db?.close()
+-  }
+-}
+-
+-const deleteCacheEntry = async (key) => {
+-  let db
+-  try {
+-    db = await openDB()
+-    const tx = db.transaction([DB_STORE], 'readwrite')
+-    const store = tx.objectStore(DB_STORE)
+-    await new Promise((resolve, reject) => {
+-      const request = store.delete(key)
+-      request.onsuccess = () => resolve()
+-      request.onerror = () => reject(request.error)
+-    })
+-  } catch (error) {
+-    console.warn('⚠️  IndexedDB 删除失败:', error)
+-  } finally {
+-    db?.close()
+-  }
+-}
+-
+ // 默认话术（fallback）：从 i18n 读取，跟随 locale 切换
+ const defaultPhrases = computed(() => t.value.petTool?.runtime?.defaultPhrases || [])
+ 
+-// 响应式话术列表（后端拉到的话术优先；未拉到时回退到 i18n fallback）
+-const speechPhrases = ref([])
+-let phraseLoadGeneration = 0
+-
+-// 加载话术（ETag 条件请求：有缓存则先用缓存，同时带 ETag 请求确认是否需要更新）
+-const loadSpeechPhrases = async () => {
+-  const targetLocale = locale.value
+-  const generation = ++phraseLoadGeneration
+-  speechPhrases.value = []
+-
+-  // CDN 当前只提供中文话术。英文界面直接使用英文内置话术，
+-  // 避免把旧的中文缓存显示到英文窗口。
+-  if (targetLocale !== 'zh') return
+-
+-  try {
+-    const cacheKey = phraseCacheKey(targetLocale)
+-    let cached = await getCacheEntry(cacheKey)
+-    let loadedLegacyCache = false
+-    if (!cached) {
+-      cached = await getCacheEntry(LEGACY_CACHE_KEY_PHRASES)
+-      loadedLegacyCache = !!cached
+-      if (cached) await setCacheEntry(cacheKey, cached.data, cached.etag)
+-    }
+-    const hasValidCachedPhrases =
+-      Array.isArray(cached?.data) &&
+-      cached.data.length > 0 &&
+-      cached.data.every((phrase) => typeof phrase === 'string' && phrase.trim())
+-    if (cached && !hasValidCachedPhrases) {
+-      await deleteCacheEntry(cacheKey)
+-      if (loadedLegacyCache) await deleteCacheEntry(LEGACY_CACHE_KEY_PHRASES)
+-      cached = null
+-    }
+-    // 先应用缓存数据（如果有）
+-    if (
+-      generation === phraseLoadGeneration &&
+-      locale.value === targetLocale &&
+-      hasValidCachedPhrases
+-    ) {
+-      speechPhrases.value = cached.data
+-    }
+-    // 带 ETag 条件请求后端
+-    const result = await invoke('fetch_speech_phrases', {
+-      // Invalid cached data must not reuse its ETag; otherwise a 304 would
+-      // preserve the invalid entry indefinitely.
+-      ifNoneMatch: hasValidCachedPhrases ? (cached?.etag || null) : null,
+-    })
+-    if (result && generation === phraseLoadGeneration && locale.value === targetLocale) {
+-      // 有新数据（200）
+-      speechPhrases.value = result.phrases
+-      await setCacheEntry(cacheKey, result.phrases, result.etag)
+-    }
+-    // result 为 null 表示 304 未修改，不需要更新
+-  } catch (error) {
+-    console.warn('⚠️  话术加载失败，使用默认话术:', error)
+-  }
+-}
++const speechPhrases = computed(() => locale.value === 'zh' ? bundledPhrases : [])
+ 
+ const cancelSpeechAnimationFrame = () => {
+   if (speechRafId !== null) {
+@@ -432,7 +285,6 @@ watch(locale, () => {
+     clearTimeout(speechTimer)
+     speechTimer = null
+   }
+-  loadSpeechPhrases()
+ })
+ // 戳一下成功/失败后的冷静期，避免连按
+ const VISION_COOLDOWN_MS = 3000
+@@ -927,22 +779,6 @@ const createSpriteFrameSet = async (imageSource) => {
+   }
+ }
+ 
+-const applySpriteFrameSet = (frameSet) => {
+-  if (!pixiApp || !currentSprite) {
+-    destroySpriteFrames(frameSet.frames)
+-    return false
+-  }
+-
+-  const previousFrames = spriteFrames
+-  spriteFrames = frameSet.frames
+-  currentSprite.texture = spriteFrames[0]
+-  currentSprite.scale.set(
+-    Math.min(80 / frameSet.frameWidth, 80 / frameSet.frameHeight) * SPRITE_SCALE_FACTOR,
+-  )
+-  destroySpriteFrames(previousFrames)
+-  return true
+-}
+-
+ const createSpriteFrameSetFromBlob = async (blob) => {
+   let imageBitmap
+   try {
+@@ -953,51 +789,6 @@ const createSpriteFrameSetFromBlob = async (blob) => {
+   return createSpriteFrameSet(imageBitmap)
+ }
+ 
+-// 后台更新桌宠缓存（ETag 条件请求）
+-const updateSpritesheetCacheInBackground = async (cachedEtag) => {
+-  if (componentDisposed) return false
+-  let pendingFrameSet = null
+-  try {
+-    const result = await invoke('fetch_remote_bytes', {
+-      url: getSpritesheetRequestUrl(),
+-      ifNoneMatch: cachedEtag || null,
+-    })
+-    if (componentDisposed) return false
+-    if (result && (!result.etag || result.etag !== cachedEtag)) {
+-      // 有新数据
+-      const resp = await fetch(result.data_url)
+-      if (componentDisposed) return false
+-      const blob = await resp.blob()
+-      if (componentDisposed) return false
+-      pendingFrameSet = await createSpriteFrameSetFromBlob(blob)
+-      if (componentDisposed) {
+-        destroySpriteFrames(pendingFrameSet.frames)
+-        pendingFrameSet = null
+-        return false
+-      }
+-      await setCacheEntry(CACHE_KEY_SPRITE, blob, result.etag)
+-      if (componentDisposed) {
+-        destroySpriteFrames(pendingFrameSet.frames)
+-        pendingFrameSet = null
+-        return false
+-      }
+-
+-      if (applySpriteFrameSet(pendingFrameSet)) {
+-        console.info('✅ [桌宠] 桌宠缓存和当前显示已更新')
+-      } else {
+-        console.info('ℹ️ [桌宠] 桌宠缓存已更新，当前显示不可用，下次启动时加载')
+-      }
+-      pendingFrameSet = null
+-      return true // 表示有更新
+-    }
+-    return false // 304 未修改
+-  } catch (error) {
+-    if (pendingFrameSet) destroySpriteFrames(pendingFrameSet.frames)
+-    console.warn('⚠️ [桌宠] 桌宠后台更新失败:', error?.message || String(error))
+-    return false
+-  }
+-}
+-
+ // 生成本地备用桌宠（当网络和缓存都不可用时）
+ // 用 Canvas 绘制 4x4 共 16 帧简单表情图案
+ const generateFallbackSpritesheet = () => {
+@@ -1091,61 +882,18 @@ const initPixiApp = async () => {
+   pixiApp = app
+ 
+   let frameSet = null
+-  let cachedEtag = null
+-  let loadedFromCache = false
+-
+-  const cachedEntry = await getCacheEntry(CACHE_KEY_SPRITE)
+-  if (stopPixiInitialization(app)) return false
+-  if (cachedEntry?.data) {
+-    try {
+-      frameSet = await createSpriteFrameSetFromBlob(cachedEntry.data)
+-      if (stopPixiInitialization(app, frameSet)) return false
+-      cachedEtag = cachedEntry.etag || null
+-      loadedFromCache = true
+-      console.info('⚡ [桌宠] 桌宠缓存加载成功:', frameSet.width, 'x', frameSet.height, 'etag:', cachedEtag)
+-    } catch (error) {
+-      console.warn('⚠️ [桌宠] 桌宠缓存加载失败，将重新下载:', error?.message || String(error))
+-      frameSet = null
+-      if (error?.invalidSpritesheet) {
+-        await deleteCacheEntry(CACHE_KEY_SPRITE)
+-      }
+-      if (stopPixiInitialization(app)) return false
+-    }
+-  }
+-
+-  if (!frameSet) {
+-    // 无缓存，全量下载
+-    console.info('📥 [桌宠] 通过 Rust 代理下载桌宠...')
+-    try {
+-      const result = await invoke('fetch_remote_bytes', {
+-        url: getSpritesheetRequestUrl(),
+-        ifNoneMatch: null,
+-      })
++  // The build supplies the original sprite locally, or uses the built-in fallback.
++  try {
++    const response = await fetch('/toolbar-spritesheet.webp')
++    if (stopPixiInitialization(app)) return false
++    if (response.ok) {
++      const blob = await response.blob()
+       if (stopPixiInitialization(app)) return false
+-      if (result) {
+-        const resp = await fetch(result.data_url)
+-        if (stopPixiInitialization(app)) return false
+-        const blob = await resp.blob()
+-        if (stopPixiInitialization(app)) return false
+-        frameSet = await createSpriteFrameSetFromBlob(blob)
+-        if (stopPixiInitialization(app, frameSet)) return false
+-        console.info('✅ [桌宠] 桌宠下载成功:', frameSet.width, 'x', frameSet.height)
+-
+-        await setCacheEntry(CACHE_KEY_SPRITE, blob, result.etag)
+-        if (stopPixiInitialization(app, frameSet)) return false
+-      }
+-    } catch (proxyErr) {
+-      console.error('❌ [桌宠] 桌宠下载失败:', proxyErr?.message || String(proxyErr))
++      frameSet = await createSpriteFrameSetFromBlob(blob)
+       if (stopPixiInitialization(app, frameSet)) return false
+     }
+-  }
+-
+-  if (loadedFromCache) {
+-    // 有缓存 → 延迟后台 ETag 条件请求检查更新
+-    initialSpriteRefreshTimer = setTimeout(() => {
+-      initialSpriteRefreshTimer = null
+-      if (!componentDisposed) updateSpritesheetCacheInBackground(cachedEtag)
+-    }, 3000)
++  } catch {
++    if (stopPixiInitialization(app)) return false
+   }
+ 
+   // 如果远程和缓存都失败了，使用本地生成的 fallback
+@@ -1219,28 +967,6 @@ const cleanupPixiApp = () => {
+   currentSprite = null
+ }
+ 
+-// 定时刷新间隔（30 分钟）
+-const REFRESH_INTERVAL_MS = 30 * 60 * 1000
+-let refreshTimer = null
+-
+-// 后台定时检查资源更新（ETag 条件请求，无变化不下载）
+-const startResourceRefresh = () => {
+-  refreshTimer = setInterval(async () => {
+-    if (componentDisposed) return
+-    // 刷新当前语言的话术（ETag 条件请求）。
+-    await loadSpeechPhrases()
+-    if (componentDisposed) return
+-
+-    // 刷新桌宠缓存，并同步更新当前显示
+-    try {
+-      const cachedSprite = await getCacheEntry(CACHE_KEY_SPRITE)
+-      if (componentDisposed) return
+-      await updateSpritesheetCacheInBackground(cachedSprite?.etag)
+-      if (componentDisposed) return
+-    } catch (_) {}
+-  }, REFRESH_INTERVAL_MS)
+-}
+-
+ // 自定义拖拽（使用 PointerEvent 统一处理鼠标和触摸，替代 data-tauri-drag-region）
+ const appWindow = getCurrentWindow()
+ let isDragging = false
+@@ -2043,22 +1769,15 @@ onMounted(async () => {
+   try {
+     await initPixiApp()
+   } catch (error) {
+-    if (initialSpriteRefreshTimer) {
+-      clearTimeout(initialSpriteRefreshTimer)
+-      initialSpriteRefreshTimer = null
+-    }
+     cleanupPixiApp()
+     console.error('❌ [桌宠] PixiJS 初始化异常:', error?.message || String(error))
+   }
+   if (componentDisposed) return
+   startSpeechLoop()
+-  loadSpeechPhrases()
+-  startResourceRefresh()
+ })
+ 
+ onUnmounted(() => {
+   componentDisposed = true
+-  phraseLoadGeneration += 1
+   visionAbortController?.abort('disposed')
+   visionAbortController = null
+   dragDisposed = true
+@@ -2068,18 +1787,10 @@ onUnmounted(() => {
+     unlistenDragScaleChanged()
+     unlistenDragScaleChanged = null
+   }
+-  if (refreshTimer) {
+-    clearInterval(refreshTimer)
+-    refreshTimer = null
+-  }
+   if (speechInterval) {
+     clearInterval(speechInterval)
+     speechInterval = null
+   }
+-  if (initialSpriteRefreshTimer) {
+-    clearTimeout(initialSpriteRefreshTimer)
+-    initialSpriteRefreshTimer = null
+-  }
+   if (startupSpeechTimer) {
+     clearTimeout(startupSpeechTimer)
+     startupSpeechTimer = null

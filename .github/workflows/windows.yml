@@ -12,7 +12,7 @@ concurrency:
 jobs:
   portable:
     runs-on: windows-latest
-    timeout-minutes: 210
+    timeout-minutes: 270
     env:
       TOOLCHAIN: clang
     steps:
@@ -40,6 +40,11 @@ jobs:
           git init -q ../ds5-ui-m3e
           git -C ../ds5-ui-m3e fetch --no-tags --depth=1 https://github.com/AlkaidLab/foundation-ui.git "$ui"
           git -C ../ds5-ui-m3e checkout --detach FETCH_HEAD
+          panel=$(git rev-parse HEAD:src_assets/common/sunshine-control-panel)
+          echo "Foundation Panel $panel" >> "$GITHUB_STEP_SUMMARY"
+          git init -q ../foundation-panel
+          git -C ../foundation-panel fetch --no-tags --depth=1 https://github.com/AlkaidLab/foundation-panel.git "$panel"
+          git -C ../foundation-panel checkout --detach FETCH_HEAD
           python "$dir/apply.py"
           # Usar la acción de compilación original sin modificar la configuración de Defender.
           sed -i '/Add-MpPreference/d' .github/actions/windows-toolchain/action.yml
@@ -60,6 +65,62 @@ jobs:
           $env:SUNSHINE_ASSETS_DIR = "$env:GITHUB_WORKSPACE\build"
           npm run build
           if (!(Test-Path build/assets/web/index.html)) { throw 'Falta la web' }
+      - name: Seleccionar Node para el panel original
+        uses: actions/setup-node@v7
+        with:
+          node-version: '24.22.3'
+      - name: Aplicar el parche de la biblioteca al panel y preparar recursos locales
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ../foundation-panel
+          npm ci --no-audit --no-fund
+          git apply --directory=node_modules/foundation-ui "$RUNNER_TEMP/sunshine-patches/foundation-ui.patch"
+          for file in src/vue/{useAnnouncements.js,useTelemetryConsent.js,MGuideFlow.vue} src/settings/meta.js; do
+            cmp "../ds5-ui-m3e/$file" "node_modules/foundation-ui/$file"
+          done
+          sprite="$RUNNER_TEMP/panel-sprite.webp"
+          if curl --proto '=https' -fsSL --max-time 30 --retry 2 https://assets.alkaidlab.com/toolbar-spritesheet.webp -o "$sprite" &&
+             echo "50ace93940fb9c3c13ce8e6cba907cc4307174556d3c16e1579d31d2435cc667  $sprite" | sha256sum -c -; then
+            cp "$sprite" src/renderer/public/toolbar-spritesheet.webp
+          else
+            echo '::warning::Se usará la mascota de respaldo incluida por el proyecto.'
+          fi
+      - name: Probar y compilar el panel con los ajustes de Sunshine
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:WEB_UI_SRC = "$env:GITHUB_WORKSPACE\src_assets\common\assets\web"
+          $env:SETTINGS_DATA_DIR = "$env:WEB_UI_SRC\config\settingsData"
+          $env:PANEL_REQUIRE_SETTINGS_DATA = '1'
+          Set-Location ../foundation-panel
+          npm run test:renderer
+          npm run build:renderer
+          if (!(Test-Path dist/sunshine-frame.html)) { throw 'Falta la ventana principal' }
+      - name: Compilar Tauri y el complemento de lápiz con MSVC
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          Set-Location ../foundation-panel
+          $env:CARGO_TARGET_DIR = "$env:RUNNER_TEMP\panel-target"
+          $target = 'x86_64-pc-windows-msvc'
+          $rust = (Get-Content rust-toolchain.toml -Raw | Select-String 'channel = "([0-9.]+)"').Matches[0].Groups[1].Value
+          rustup toolchain install $rust --profile minimal --target $target
+          $env:RUSTUP_TOOLCHAIN = $rust
+          ./scripts/build-native-plugins.ps1 -Configuration Release -Target $target
+          cargo build --locked --manifest-path src-tauri/Cargo.toml --release --target $target
+          $source = "$env:CARGO_TARGET_DIR\$target\release"
+          $dest = "$env:GITHUB_WORKSPACE\build\panel-local"
+          New-Item -ItemType Directory -Path $dest -Force | Out-Null
+          foreach ($name in 'sunshine-gui.exe','alkaidlab-plugin-stylus.dll') {
+            if ((Get-Item "$source\$name").Length -le 0) { throw "Falta $name" }
+            Copy-Item "$source\$name" $dest
+          }
+          if (Test-Path "$source\WebView2Loader.dll") { Copy-Item "$source\WebView2Loader.dll" $dest }
+          Copy-Item LICENSE "$dest\LICENSE-foundation-panel.txt"
+          Copy-Item NOTICE.md "$dest\NOTICE-foundation-panel.md"
+          # Liberar el directorio temporal de compilación antes de compilar C++.
+          Remove-Item -LiteralPath $env:CARGO_TARGET_DIR -Recurse -Force
       - name: Descargar submódulos de Windows
         shell: bash
         run: bash scripts/ci/init-submodules.sh windows
@@ -67,7 +128,7 @@ jobs:
         uses: ./.github/actions/windows-toolchain
         with:
           toolchain: clang
-      - name: Compilar el host C++ con la bandeja integrada
+      - name: Compilar el host C++ con el panel Tauri local
         shell: msys2 {0}
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -82,8 +143,8 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
             -DSUNSHINE_PRECOMPILED_HEADERS=ON -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF \
-            -DSUNSHINE_ENABLE_TRAY=ON -DSUNSHINE_ENABLE_LEGACY_TRAY=ON \
-            -DFETCH_GUI=OFF -DSUNSHINE_PREFER_LOCAL_GUI=OFF -DSUNSHINE_RTX_HDR=OFF \
+            -DSUNSHINE_ENABLE_TRAY=ON -DSUNSHINE_ENABLE_LEGACY_TRAY=OFF \
+            -DFETCH_GUI=OFF "-DGUI_DIR=$(cygpath -m "$PWD/build/panel-local")" -DSUNSHINE_PREFER_LOCAL_GUI=OFF -DSUNSHINE_RTX_HDR=OFF \
             -DBUILD_WEB_UI=OFF -DSUNSHINE_ASSETS_DIR=assets -DDRIVER_DEPS_REQUIRED=OFF
           ninja -C build -j 3
           cd build
@@ -93,7 +154,9 @@ jobs:
         run: |
           $files = tar -tf build/cpack_artifacts/Sunshine.zip
           if (!($files -match '(^|/)sunshine\.exe$') -or !($files -match 'assets/web/index\.html')) { throw 'Paquete incompleto' }
-          if ($files -match 'sunshine-gui\.exe$') { throw 'Se incluyó el panel externo' }
+          foreach ($part in 'sunshine-gui.exe','alkaidlab-plugin-stylus.dll','LICENSE-foundation-panel.txt','NOTICE-foundation-panel.md') {
+            if (!($files -like "*assets/gui/$part")) { throw "Falta $part en el ZIP" }
+          }
           (Get-FileHash build/cpack_artifacts/Sunshine.zip).Hash >> $env:GITHUB_STEP_SUMMARY
       - name: Guardar Sunshine portable
         uses: actions/upload-artifact@v7

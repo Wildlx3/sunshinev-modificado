@@ -1,14 +1,20 @@
 # Foundation Sunshine · parche de privacidad
 
-Este repositorio aplica dos diffs al [host original](https://github.com/AlkaidLab/foundation-sunshine/tree/6b66314222bea5d8ac6ed4fbf4adecedde7d1a9d) y a [foundation-ui](https://github.com/AlkaidLab/foundation-ui/tree/b7faf803ba1beed9327bbcf4bbc78f2d80082a41). La interfaz Vue, el servidor C++, los idiomas y el protocolo de streaming provienen de AlkaidLab.
+Este repositorio aplica tres parches al [host original](https://github.com/AlkaidLab/foundation-sunshine/tree/6b66314222bea5d8ac6ed4fbf4adecedde7d1a9d), al [panel Tauri original](https://github.com/AlkaidLab/foundation-panel/tree/46a7339b407842aaffffa24d772335edb8264f41) y a [foundation-ui](https://github.com/AlkaidLab/foundation-ui/tree/b7faf803ba1beed9327bbcf4bbc78f2d80082a41). La interfaz Vue, el servidor C++, los idiomas y el protocolo de streaming provienen de AlkaidLab.
 
 ## Compilar en Windows x64
 
 En **Actions → Sunshine privado para Windows x64 → Run workflow**, elige main. También se ejecuta al cambiar parches o la revisión base. Una ejecución correcta guarda **Sunshine-privado-Windows-x64** en Artifacts. Extrae Sunshine.zip en una carpeta nueva, inicia sunshine.exe y abre [el panel web](https://localhost:47990) si usas el puerto predeterminado. No mezcles el ZIP con una instalación anterior ni ejecutes dos hosts a la vez.
 
-La compilación portable usa la bandeja C++ original. Excluye el panel Tauri precompilado y su complemento de lápiz, porque tienen un ciclo de distribución independiente. Las acciones exclusivas de ese panel, como algunas operaciones sobre controladores, pueden requerir instalación manual. Se intentan descargar los controladores públicos al compilar. Si falta alguno, el ZIP puede generarse sin él. RTX Video HDR requiere el SDK privado y queda desactivado. El paquete se genera sin firma y sin instalador.
+El flujo compila el panel de escritorio en Rust y Vue con la revisión que el host fija en su submódulo. El ZIP debe contener `assets/gui/sunshine-gui.exe`, `assets/gui/alkaidlab-plugin-stylus.dll` y la web. Se usa la bandeja Tauri. El flujo falla si falta el panel local. La descarga de un panel precompilado está deshabilitada.
+
+Se intentan descargar los controladores públicos al compilar. Si falta alguno, el ZIP puede generarse sin él. RTX Video HDR requiere el SDK privado y queda desactivado. El paquete se genera sin firma y sin instalador.
 
 ## Alcance
+
+- El panel mantiene la interfaz, el asistente, los controles para dispositivos, el emparejamiento QR, la barra de herramientas, la sincronización del portapapeles y la recuperación de WebView2. Se quitan el envío de eventos, el informe de estadísticas del portapapeles, la subida de volcados y las consultas periódicas de respuestas o actividad de GitHub.
+- El panel sólo busca actualizaciones cuando se lo pides. Al abrir ControllerMeta, la notificación permite buscar una actualización de esa herramienta. **Instalar o reparar con paquetes oficiales puede reemplazar la versión modificada.** Para actualizar la edición privada, compila los parches de nuevo.
+- Las frases de la mascota se leen del proyecto. El flujo descarga la imagen de la mascota durante la compilación y verifica su SHA-256. Si la imagen cambia o falla la descarga, se usa el dibujo de respaldo original. La aplicación no consulta el servidor de imágenes al abrirse ni cada media hora.
 
 - El host no inicia el servicio de estadísticas ni sus sondas. Quedan sin transporte los eventos, reportes de fallos, volcados, registros y capturas de diagnóstico. Sparxie Launch tampoco inicia su gestor de reportes. Los valores antiguos de consentimiento no reactivan estos envíos.
 - La web mantiene las vistas originales. No carga el emisor de eventos, los sondeos de respuestas ni los anuncios remotos. Se ocultan los interruptores de telemetría. Algunos botones de comentarios de la biblioteca original siguen visibles. El envío por telemetría no funciona en esta edición.
@@ -25,7 +31,7 @@ Se conservan los registros locales, el descubrimiento de red, la vinculación y 
 
 ## Reproducir y mantener
 
-Desde la carpeta de este repositorio, con Bash, Git, Python 3, Node de la versión indicada por el proyecto y npm, usa dos directorios hermanos nuevos.
+Desde la carpeta de este repositorio, con Bash, Git, Python 3, Node de la versión indicada por el proyecto y npm, usa tres directorios hermanos nuevos.
 
 ```bash
 set -eu
@@ -35,17 +41,31 @@ git -C ../sunshine-base checkout --detach FETCH_HEAD
 git init ../ds5-ui-m3e
 git -C ../ds5-ui-m3e fetch --depth=1 https://github.com/AlkaidLab/foundation-ui.git "$(cat ../sunshine-base/scripts/ci/foundation-ui.sha)"
 git -C ../ds5-ui-m3e checkout --detach FETCH_HEAD
+git init ../foundation-panel
+panel=$(git -C ../sunshine-base rev-parse HEAD:src_assets/common/sunshine-control-panel)
+git -C ../foundation-panel fetch --depth=1 https://github.com/AlkaidLab/foundation-panel.git "$panel"
+git -C ../foundation-panel checkout --detach FETCH_HEAD
 python3 apply.py ../sunshine-base
+patches=$PWD
 cd ../sunshine-base
 npm ci --prefix ../ds5-ui-m3e
 npm ci
 npm run lint:webui
 npm run test:webui
 SUNSHINE_SOURCE_ASSETS_DIR="$PWD/src_assets" SUNSHINE_ASSETS_DIR="$PWD/build" npm run build
+export WEB_UI_SRC="$PWD/src_assets/common/assets/web"
+export SETTINGS_DATA_DIR="$WEB_UI_SRC/config/settingsData"
+export PANEL_REQUIRE_SETTINGS_DATA=1
+cd ../foundation-panel
+# Selecciona Node 24.22.3 para el panel.
+npm ci
+git apply --directory=node_modules/foundation-ui "$patches/foundation-ui.patch"
+npm run test:renderer
+npm run build:renderer
 ```
 
-El flujo de Windows incluye los pasos nativos y las opciones de CMake. Para actualizar, revisa los cambios de red de ambos proyectos, regenera los dos diffs con git diff y actualiza UPSTREAM. El script comprueba los dos commits y la aplicabilidad antes de editar. Conserva las licencias y avisos de ambos proyectos al redistribuirlos.
+La prueba local usa la mascota de respaldo. Cada npm ci del panel reinstala su biblioteca y requiere volver a aplicar foundation-ui.patch en node_modules. El flujo de Windows incluye los pasos nativos y las opciones de CMake. Para actualizar, revisa los cambios de red de los tres proyectos, regenera los tres diffs con git diff y actualiza UPSTREAM. El script comprueba las tres revisiones y la aplicabilidad antes de editar. Conserva las licencias y avisos de los tres proyectos al redistribuirlos.
 
 ## Comprobación en un equipo real
 
-En la consola del navegador autenticado ejecuta `await (await fetch('/api/telemetry/status')).json()`. Comprueba que active, usage y errors son falsos. En Red revisa que al recargar Inicio no haya envíos a /api/telemetry/events ni consultas automáticas de versiones. Para revisar el proceso nativo captura también su tráfico al iniciar y emparejar Moonlight. Las pruebas de código y web no sustituyen esa comprobación.
+En la consola del navegador autenticado ejecuta `await (await fetch('/api/telemetry/status')).json()`. Comprueba que active, usage y errors son falsos. En Red revisa que al recargar Inicio no haya envíos a /api/telemetry/events ni consultas automáticas de versiones. Comprueba que se abra el panel desde la bandeja y que muestre los ajustes. Prueba el QR, el portapapeles y los controladores que uses. Para revisar los procesos nativos captura también el tráfico de sunshine.exe, sunshine-gui.exe y sus procesos WebView2 al iniciar, emparejar y cerrar. El entorno de Microsoft WebView2 y los controladores externos tienen su propio comportamiento de red. Las pruebas de código y web no sustituyen esa comprobación.

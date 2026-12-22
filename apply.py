@@ -1,4 +1,4 @@
-"""Apply the two pinned diffs to clean checkouts. No downloads or config changes."""
+"""Apply the three pinned diffs to clean checkouts. No downloads or config changes."""
 from pathlib import Path
 import subprocess
 import sys
@@ -6,15 +6,23 @@ import sys
 root = Path(__file__).resolve().parent
 host = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else Path.cwd()
 ui = host.parent / 'ds5-ui-m3e'
+panel = host.parent / 'foundation-panel'
+panel_pin = subprocess.check_output(
+    ['git', 'rev-parse', 'HEAD:src_assets/common/sunshine-control-panel'],
+    cwd=host, text=True).strip()
+ui_pin = (host / 'scripts/ci/foundation-ui.sha').read_text().strip()
+if ui_pin not in (panel / 'package.json').read_text(encoding='utf-8'):
+    sys.exit('El panel requiere otra versión de foundation-ui')
 projects = [
-    (host, root / 'UPSTREAM', root / 'sunshine.patch'),
-    (ui, host / 'scripts/ci/foundation-ui.sha', root / 'foundation-ui.patch'),
+    (host, (root / 'UPSTREAM').read_text().strip(), root / 'sunshine.patch'),
+    (panel, panel_pin, root / 'desktop.patch'),
+    (ui, ui_pin, root / 'foundation-ui.patch'),
 ]
 
 for repo, pin, patch in projects:
     def git(*args):
         return subprocess.check_output(['git', *args], cwd=repo, text=True).strip()
-    if git('rev-parse', 'HEAD') != pin.read_text().strip():
+    if git('rev-parse', 'HEAD') != pin:
         sys.exit(f'Revisión incompatible en {repo}')
     if git('status', '--porcelain', '--untracked-files=no'):
         sys.exit(f'Hay cambios locales en {repo}')
@@ -38,4 +46,9 @@ exclude(host, 'tools/sparxie-launch/Program.cs', 'CrashReport.')
 exclude(host, 'src/confighttp/telemetry.cpp', 'server.resource["^/api/telemetry/events', 'server.resource["^/api/telemetry/identity')
 exclude(host, 'src/sparxie/runtime.cpp', 'request_art_refresh();')
 exclude(ui, 'src/vue/useAnnouncements.js', 'fetchAnnouncements(')
+exclude(panel, 'src-tauri/src/crash/mod.rs', 'mod upload;', 'spawn(uploader)', 'upload_pending_once')
+exclude(panel, 'src-tauri/src/clipboard.rs', '/api/telemetry/', 'send_health_event')
+exclude(panel, 'src-tauri/src/update.rs', 'check_for_updates_on_startup(app_clone)')
+exclude(panel, 'src/renderer/components/SidebarMenu.vue', 'panelTelemetry', 'startAutoReport', 'useFeedbackReplies', 'devActivity.start()')
+exclude(panel, 'src/renderer/toolbar/ToolbarApp.vue', 'assets.alkaidlab.com', 'fetch_remote_bytes', 'fetch_speech_phrases')
 print('Controles de privacidad verificados')

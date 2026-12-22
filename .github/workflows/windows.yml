@@ -28,7 +28,7 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/sunshine-patches"
           mkdir -p "$dir"
-          cp UPSTREAM *.patch apply.py "$dir/"
+          cp UPSTREAM *.patch apply.py .github/workflows/windows.yml "$dir/"
           sha=$(cat UPSTREAM)
           [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
           echo "Foundation Sunshine $sha" >> "$GITHUB_STEP_SUMMARY"
@@ -97,7 +97,37 @@ jobs:
           npm run test:renderer
           npm run build:renderer
           if (!(Test-Path dist/sunshine-frame.html)) { throw 'Falta la ventana principal' }
+      - name: Calcular claves del panel y las dependencias de Rust
+        id: inputs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd ../foundation-panel
+          # El panel integra dist, incluidos ajustes de la web y la mascota de respaldo.
+          panel_hash=$({
+            git rev-parse HEAD
+            git diff --binary HEAD
+            sha256sum "$RUNNER_TEMP/sunshine-patches/windows.yml" | cut -d' ' -f1
+            find dist -type f -print0 | LC_ALL=C sort -z | xargs -0 sha256sum
+          } | sha256sum | cut -d' ' -f1)
+          rust_hash=$(sha256sum rust-toolchain.toml src-tauri/Cargo.{toml,lock} native-plugins/Cargo.{toml,lock} | sha256sum | cut -d' ' -f1)
+          echo "panel=panel-msvc-x64-v1-${ImageVersion:-windows}-$panel_hash" >> "$GITHUB_OUTPUT"
+          echo "rust=rust-msvc-x64-v1-${ImageVersion:-windows}-$rust_hash" >> "$GITHUB_OUTPUT"
+      - name: Recuperar el panel solo si coinciden todos sus recursos
+        id: panel
+        uses: actions/cache/restore@v6
+        with:
+          path: build/panel-local
+          key: ${{ steps.inputs.outputs.panel }}
+      - name: Recuperar dependencias compiladas de Rust
+        if: steps.panel.outputs.cache-hit != 'true'
+        id: rust
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}\panel-target
+          key: ${{ steps.inputs.outputs.rust }}
       - name: Compilar Tauri y el complemento de lápiz con MSVC
+        if: steps.panel.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -119,8 +149,34 @@ jobs:
           if (Test-Path "$source\WebView2Loader.dll") { Copy-Item "$source\WebView2Loader.dll" $dest }
           Copy-Item LICENSE "$dest\LICENSE-foundation-panel.txt"
           Copy-Item NOTICE.md "$dest\NOTICE-foundation-panel.md"
-          # Liberar el directorio temporal de compilación antes de compilar C++.
-          Remove-Item -LiteralPath $env:CARGO_TARGET_DIR -Recurse -Force
+          if ('${{ steps.rust.outputs.cache-hit }}' -ne 'true') {
+            # Nunca conservar el código de la aplicación con una clave de dependencias.
+            cargo clean --manifest-path src-tauri/Cargo.toml --release --target $target -p sunshine-gui
+            cargo clean --manifest-path native-plugins/Cargo.toml --release --target $target -p alkaidlab-plugin-stylus -p alkaidlab-native-tool-plugin-api
+          }
+      - name: Verificar los archivos locales del panel
+        shell: pwsh
+        run: |
+          foreach ($name in 'sunshine-gui.exe','alkaidlab-plugin-stylus.dll','LICENSE-foundation-panel.txt','NOTICE-foundation-panel.md') {
+            if ((Get-Item "build/panel-local/$name").Length -le 0) { throw "Falta $name" }
+          }
+          "Panel reutilizado = ${{ steps.panel.outputs.cache-hit == 'true' }}" >> $env:GITHUB_STEP_SUMMARY
+      - name: Guardar el panel compilado
+        if: steps.panel.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: build/panel-local
+          key: ${{ steps.inputs.outputs.panel }}
+      - name: Guardar dependencias compiladas de Rust
+        if: steps.panel.outputs.cache-hit != 'true' && steps.rust.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}\panel-target
+          key: ${{ steps.inputs.outputs.rust }}
+      - name: Liberar espacio para C++
+        if: steps.panel.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: Remove-Item -LiteralPath "$env:RUNNER_TEMP\panel-target" -Recurse -Force
       - name: Descargar submódulos de Windows
         shell: bash
         run: bash scripts/ci/init-submodules.sh windows
@@ -128,9 +184,23 @@ jobs:
         uses: ./.github/actions/windows-toolchain
         with:
           toolchain: clang
+      - name: Recuperar objetos de C y C++ de esta versión o de la anterior
+        id: cpp
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: cxx-clang-x64-v1-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            cxx-clang-x64-v1-
       - name: Compilar el host C++ con el panel Tauri local
+        id: compile
         shell: msys2 {0}
         env:
+          CCACHE_DIR: ${{ github.workspace }}\.ccache
+          CCACHE_MAXSIZE: 2G
+          CCACHE_COMPILERCHECK: content
+          CCACHE_SLOPPINESS: pch_defines,time_macros
+          CCACHE_DEPEND: '1'
           GITHUB_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
@@ -139,7 +209,9 @@ jobs:
           export SUNSHINE_BUILD_BRANCH=master
           export SUNSHINE_BUILD_CHANNEL=dev
           export SUNSHINE_BUILD_BUILDER=ci
+          ccache --zero-stats
           cmake -B build -S . -G Ninja -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_EXE_LINKER_FLAGS=-fuse-ld=lld -DCMAKE_SHARED_LINKER_FLAGS=-fuse-ld=lld \
             -DSUNSHINE_PRECOMPILED_HEADERS=ON -DBUILD_DOCS=OFF -DBUILD_TESTS=OFF \
@@ -147,6 +219,21 @@ jobs:
             -DFETCH_GUI=OFF "-DGUI_DIR=$(cygpath -m "$PWD/build/panel-local")" -DSUNSHINE_PREFER_LOCAL_GUI=OFF -DSUNSHINE_RTX_HDR=OFF \
             -DBUILD_WEB_UI=OFF -DSUNSHINE_ASSETS_DIR=assets -DDRIVER_DEPS_REQUIRED=OFF
           ninja -C build -j 3
+          ccache --show-stats
+          read -r hits misses < <(ccache --print-stats | awk '/^(direct_cache_hit|preprocessed_cache_hit)[[:space:]]/{h+=$2} /^cache_miss[[:space:]]/{m+=$2} END{print h+0, m+0}')
+          echo "C/C++ · aciertos de caché = $hits · fallos de caché = $misses" >> "$GITHUB_STEP_SUMMARY"
+          echo "misses=$misses" >> "$GITHUB_OUTPUT"
+      - name: Guardar los objetos nuevos antes de empaquetar
+        if: steps.compile.outputs.misses != '0' || !steps.cpp.outputs.cache-matched-key
+        uses: actions/cache/save@v6
+        with:
+          path: .ccache
+          key: cxx-clang-x64-v1-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Generar Sunshine.zip
+        shell: msys2 {0}
+        run: |
+          set -euo pipefail
+          export PATH="$PATH:/c/Program Files/dotnet"
           cd build
           cpack -G ZIP --config ./CPackConfig.cmake -D CPACK_STRIP_FILES=ON
       - name: Comprobar el contenido del ZIP

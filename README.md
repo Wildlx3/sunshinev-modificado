@@ -10,6 +10,12 @@ El flujo compila el panel de escritorio en Rust y Vue con la revisión que el ho
 
 Se intentan descargar los controladores públicos al compilar. Si falta alguno, el ZIP puede generarse sin él. RTX Video HDR requiere el SDK privado y queda desactivado. El paquete se genera sin firma y sin instalador.
 
+## Caché de compilación
+
+La primera ejecución compila y guarda el panel, sus dependencias de Rust y hasta 2 GB de objetos de C y C++. Las siguientes consultan estas cachés antes de compilar. En el resumen de Actions se indica si se recuperó el panel y cuántas compilaciones aprovechó ccache. Las pruebas, el enlace del servidor, la creación del ZIP y su verificación siguen ejecutándose.
+
+El panel se reutiliza al coincidir la versión de la imagen de Windows, el flujo, la revisión del panel, sus cambios locales y el contenido de dist. Si cambia la interfaz, Tauri la incorpora al recompilar. La caché de dependencias de Rust se separa por imagen, versión de Rust y manifiestos y bloqueos de Cargo. Para C y C++, ccache comprueba el compilador, los argumentos, el código y las cabeceras. Si GitHub descarta una caché, el flujo vuelve a compilar. Para invalidar manualmente una familia de cachés, cambia su prefijo de v1 a v2 tanto al recuperar como al guardar.
+
 ## Alcance
 
 - El panel mantiene la interfaz, el asistente, los controles para dispositivos, el emparejamiento QR, la barra de herramientas, la sincronización del portapapeles y la recuperación de WebView2. Se quitan el envío de eventos, el informe de estadísticas del portapapeles, la subida de volcados y las consultas periódicas de respuestas o actividad de GitHub.

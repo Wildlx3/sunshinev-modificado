@@ -13,6 +13,22 @@ index 0b90d16..890bfa0 100644
          install(PROGRAMS "${GUI_DIR}/sunshine-gui.exe"
              DESTINATION "${SUNSHINE_ASSETS_DIR}/gui"
              COMPONENT gui)
+diff --git a/src/ai/proxy.cpp b/src/ai/proxy.cpp
+index b08668b..33bb06d 100644
+--- a/src/ai/proxy.cpp
++++ b/src/ai/proxy.cpp
+@@ -29,10 +29,7 @@ namespace ai {
+ 
+   bool
+   isAiEnabled() {
+-    auto cfg = loadAiConfig();
+-    return cfg.value("enabled", false) &&
+-           (!isApiKeyRequired(cfg) || !cfg.value("apiKey", "").empty()) &&
+-           !cfg.value("apiBase", "").empty();
++    return false;
+   }
+ 
+   /**
 diff --git a/src/config.cpp b/src/config.cpp
 index b4c1286..e68ce55 100644
 --- a/src/config.cpp
@@ -37,6 +53,18 @@ index b4c1286..e68ce55 100644
      "https://raw.githubusercontent.com/AlkaidLab/sunshine-client-fingerprint-rules/main/stable.json",
      {},  // client_fingerprint_rules_certificate (empty uses the pinned built-in certificate)
      24,  // client_fingerprint_rules_refresh_hours
+diff --git a/src/confighttp/routes.cpp b/src/confighttp/routes.cpp
+index 30a5aa2..ab277df 100644
+--- a/src/confighttp/routes.cpp
++++ b/src/confighttp/routes.cpp
+@@ -57,7 +57,6 @@ namespace confighttp {
+     confighttp::ui_layout::register_routes(server);
+     confighttp::proxies::register_routes(server);
+     file_mapping::config_http::register_routes(server);
+-    ai::http::register_routes(server);
+ 
+     // Clipboard sync routes are registered in a sibling module so the
+     // Web UI server doesn't grow further. They reuse our
 diff --git a/src/confighttp/telemetry.cpp b/src/confighttp/telemetry.cpp
 index 5cc1062..ca54be5 100644
 --- a/src/confighttp/telemetry.cpp
@@ -164,6 +192,18 @@ index 5123de3..b6b39f0 100644
    // The start is one busy stretch of the main thread: a driver call that never returns here shows up as a "hang" report.
    crash::watched_thread_t crash_main_watch("main-startup", 300000);
    std::optional<crash::busy_scope_t> crash_startup_busy;
+diff --git a/src/nvhttp.cpp b/src/nvhttp.cpp
+index c23c053..ebe9d23 100644
+--- a/src/nvhttp.cpp
++++ b/src/nvhttp.cpp
+@@ -1440,7 +1440,6 @@ namespace nvhttp {
+       };
+ 
+     // AI LLM proxy route uses client cert auth from pairing.
+-    https_server.resource["^/ai/completions$"]["POST"] = ai_api::completions;
+ 
+     https_server.config.reuse_address = true;
+     https_server.config.address = bind_address;
 diff --git a/src/sparxie/runtime.cpp b/src/sparxie/runtime.cpp
 index 67d0eb2..7030c86 100644
 --- a/src/sparxie/runtime.cpp
@@ -346,14 +386,14 @@ index 983db9d..722583c 100644
    </div>
  </template>
 diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
-index dd788fe..f70c431 100644
+index dd788fe..89cff12 100644
 --- a/src_assets/common/assets/web/components/common/VersionCard.vue
 +++ b/src_assets/common/assets/web/components/common/VersionCard.vue
 @@ -27,6 +27,7 @@
        <MSeg v-if="updates.length > 1" :model-value="selected" block :options="channelOptions" :label="$t('index.check_updates')" @update:model-value="pickChannel" />
      </template>
      <template #notice>
-+      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalSunshine 1.0.0 · GitHub Releases</a>
++      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.0 · GitHub Releases</a>
        <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
        <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
      </template>
@@ -462,7 +502,7 @@ index 9afc353..e430bca 100644
  }
  
 diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
-index b3e9492..30d13c0 100644
+index b3e9492..fe01023 100644
 --- a/src_assets/common/assets/web/composables/useVersion.js
 +++ b/src_assets/common/assets/web/composables/useVersion.js
 @@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
@@ -527,7 +567,7 @@ index b3e9492..30d13c0 100644
 -      notifyPreReleases.value = toBoolean(config.notify_pre_releases)
 -      version.value = new SunshineVersion(null, config.version)
 +      notifyPreReleases.value = false
-+      version.value = new SunshineVersion(null, '1.0.0')
++      version.value = new SunshineVersion(null, '1.1.0')
        // the build record is a nicety: an older host without it, or a failed read, never fails the version check
        try {
          const record = await apiJson('/api/version')
@@ -550,11 +590,21 @@ index b3e9492..30d13c0 100644
 +        return
        }
 +      const latestData = await fetchGitHub(`${GITHUB_API_BASE}/latest`)
-+      if (latestData.draft !== false || latestData.prerelease !== false || !/^v?(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(latestData.tag_name)) throw new Error('Expected a stable EternalSunshine release')
++      if (latestData.draft !== false || latestData.prerelease !== false || !/^v?(?:0|[1-9]\d{0,8})(?:\.(?:0|[1-9]\d{0,8})){2}$/.test(latestData.tag_name)) throw new Error('Expected a stable EternalReSunshine release')
 +      githubVersion.value = new SunshineVersion({ ...latestData, html_url: `https://github.com/Wildlx3/sunshinev-modificado/releases/tag/${latestData.tag_name}` }, null)
  
        // 记录版本检查事件
        if (githubVersion.value && version.value) {
+diff --git a/src_assets/common/assets/web/config/resources.js b/src_assets/common/assets/web/config/resources.js
+index 9a59e62..e4a6124 100644
+--- a/src_assets/common/assets/web/config/resources.js
++++ b/src_assets/common/assets/web/config/resources.js
+@@ -1,4 +1,4 @@
+-export const PRODUCT_NAME = 'Foundation Sunshine'
++export const PRODUCT_NAME = 'EternalReSunshine'
+ export const HARMONY_CLIENT_URL = 'https://github.com/AlkaidLab/moonlight-harmony'
+ 
+ const ALKAIDLAB_WEBSITE_URL = 'https://www.alkaidlab.com/'
 diff --git a/src_assets/common/assets/web/config/settingsData/aliases.js b/src_assets/common/assets/web/config/settingsData/aliases.js
 index b92d81f..1c74718 100644
 --- a/src_assets/common/assets/web/config/settingsData/aliases.js
@@ -681,6 +731,21 @@ index c7e84d3..27068a6 100644
          <CfgExpert :config="config" k="network_external_endpoint" help="config.network_external_endpoint_desc" />
          <CfgSwitch :config="config" k="network_bypass_proxy" def="enabled" help="config.network_bypass_proxy_desc" />
          <CfgExpert :config="config" k="stun_servers" help="config.stun_servers_desc" />
+diff --git a/src_assets/common/assets/web/scripts/extract-welcome-locales.js b/src_assets/common/assets/web/scripts/extract-welcome-locales.js
+index 25cd3b4..02f7165 100644
+--- a/src_assets/common/assets/web/scripts/extract-welcome-locales.js
++++ b/src_assets/common/assets/web/scripts/extract-welcome-locales.js
+@@ -29,7 +29,9 @@ localeFiles.forEach(file => {
+     // 只提取 welcome 部分（username, password, error, success 已经在 welcome 中了）
+     if (content.welcome) {
+       output[locale] = {
+-        welcome: content.welcome
++        welcome: Object.fromEntries(Object.entries(content.welcome).map(([key, value]) =>
++          [key, typeof value === 'string' ? value.replaceAll('Foundation Sunshine', 'EternalReSunshine') : value],
++        ))
+       }
+     }
+   } catch (e) {
 diff --git a/src_assets/common/assets/web/tests/clientDialog.test.js b/src_assets/common/assets/web/tests/clientDialog.test.js
 index 26b6b91..30f7eb9 100644
 --- a/src_assets/common/assets/web/tests/clientDialog.test.js
@@ -712,14 +777,14 @@ index 26b6b91..30f7eb9 100644
 +  assert.equal(calls.length, 1)
 +})
 diff --git a/src_assets/common/assets/web/tests/configKeys.test.js b/src_assets/common/assets/web/tests/configKeys.test.js
-index d2ed4af..9ec4619 100644
+index d2ed4af..d7ae8b2 100644
 --- a/src_assets/common/assets/web/tests/configKeys.test.js
 +++ b/src_assets/common/assets/web/tests/configKeys.test.js
 @@ -11,6 +11,7 @@ const { labelOf } = await import('foundation-ui/settings/provider.js')
  // and by its key name), unless it has no control in the Web UI at all. The list below is those keys: none of them had a
  // control in the original Web UI either (checked against the commit before the redesign), they are set in the config file.
  const NO_CONTROL = Object.freeze({
-+  notify_pre_releases: 'EternalSunshine only offers stable releases',
++  notify_pre_releases: 'EternalReSunshine only offers stable releases',
    amd_ltr_frames: 'no control in the original UI',
    generated_cover_style: 'chosen on the 应用程序 page (the style strip above the list), not on a settings page; the host takes the saved value at once',
    clients: 'the paired clients are managed on the clients page, not a setting',
@@ -1034,7 +1099,7 @@ index bedf5d9..af89588 100644
 +  assert.ok(about.includes("['available', 'error'].includes(update.state.value)"))
  })
 diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
-index 52ebcfb..61061a6 100644
+index 52ebcfb..36efe37 100644
 --- a/src_assets/common/assets/web/tests/useVersion.test.js
 +++ b/src_assets/common/assets/web/tests/useVersion.test.js
 @@ -4,6 +4,7 @@ import test from 'node:test'
@@ -1050,7 +1115,7 @@ index 52ebcfb..61061a6 100644
  
    const state = useVersion()
 -  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
-+  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
++  await state.fetchVersions({ version: 'v1.1.0', notify_pre_releases: false }, true)
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
    assert.equal(state.loading.value, false)
@@ -1063,12 +1128,18 @@ index 52ebcfb..61061a6 100644
    const originalFetch = globalThis.fetch
    const requests = []
    t.after(() => {
-@@ -55,11 +56,11 @@ test('version check loads prereleases only when subscribed', async (t) => {
+@@ -50,16 +51,16 @@ test('version check loads prereleases only when subscribed', async (t) => {
+   globalThis.fetch = async (url) => {
+     if (String(url) === '/api/version') return createResponse({ dirty: false })
+     requests.push(String(url))
+-    if (String(url).endsWith('/latest')) return createResponse(createRelease('v1.0.0'))
++    if (String(url).endsWith('/latest')) return createResponse(createRelease('v1.1.0'))
+     return createResponse([createRelease('v1.1.0', true)])
    }
  
    const state = useVersion()
 -  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: 'true' })
-+  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: 'true' }, true)
++  await state.fetchVersions({ version: 'v1.1.0', notify_pre_releases: 'true' }, true)
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.READY)
 -  assert.equal(state.preReleaseBuildAvailable.value, true)
@@ -1083,7 +1154,7 @@ index 52ebcfb..61061a6 100644
  
    const state = useVersion()
 -  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
-+  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
++  await state.fetchVersions({ version: 'v1.1.0', notify_pre_releases: false }, true)
  
    assert.match(state.parsedStableBody.value, /<h2>Highlights<\/h2>/)
    assert.match(state.parsedStableBody.value, /First line<br>Second line/)
@@ -1092,7 +1163,7 @@ index 52ebcfb..61061a6 100644
  
    const state = useVersion()
 -  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false })
-+  await state.fetchVersions({ version: 'v1.0.0', notify_pre_releases: false }, true)
++  await state.fetchVersions({ version: 'v1.1.0', notify_pre_releases: false }, true)
  
    assert.equal(state.versionCheckStatus.value, VERSION_CHECK_STATUS.ERROR)
    assert.equal(state.loading.value, false)
@@ -1101,14 +1172,14 @@ index 52ebcfb..61061a6 100644
  
  test('dirty comes from /api/version only, never from the version string (.杂鱼 is on every CI release)', async (t) => {
 -  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: false } })
-+  hostWith(t, { stable: 'v1.0.0', build: { dirty: false } })
++  hostWith(t, { stable: 'v1.1.0', build: { dirty: false } })
    const clean = useVersion()
 -  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
 +  await clean.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
    assert.equal(clean.buildVersionIsDirty.value, false)
  
 -  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: { dirty: true } })
-+  hostWith(t, { stable: 'v1.0.0', build: { dirty: true } })
++  hostWith(t, { stable: 'v1.1.0', build: { dirty: true } })
    const dirty = useVersion()
 -  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false })
 +  await dirty.fetchVersions({ version: '2026.1103.021122', notify_pre_releases: false }, true)
@@ -1117,7 +1188,7 @@ index 52ebcfb..61061a6 100644
  
  test('a host without /api/version is not dirty and the version check still succeeds', async (t) => {
 -  hostWith(t, { stable: 'v2026.1103.21122.杂鱼', build: null })
-+  hostWith(t, { stable: 'v1.0.0', build: null })
++  hostWith(t, { stable: 'v1.1.0', build: null })
    const state = useVersion()
 -  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false })
 +  await state.fetchVersions({ version: '2026.1103.021122.杂鱼', notify_pre_releases: false }, true)
@@ -1138,11 +1209,11 @@ index 52ebcfb..61061a6 100644
 -    assert.equal(same.installedVersionNotStable.value, false, installed)
 -    assert.equal(same.stableBuildAvailable.value, false, installed)
 +test('compares the patch version independently of Foundation build dates', async (t) => {
-+  for (const [stable, expected] of [['v1.0.0', false], ['v1.0.1', true], ['v1.10.0', true], ['v0.9.0', false]]) {
++  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', true], ['v1.10.0', true], ['v0.9.0', false]]) {
 +    hostWith(t, { stable, build: { dirty: false } })
 +    const state = useVersion()
 +    await state.fetchVersions({ version: '2026.1222.9999' }, true)
-+    assert.equal(state.version.value.version, '1.0.0')
++    assert.equal(state.version.value.version, '1.1.0')
 +    assert.equal(state.stableBuildAvailable.value, expected, stable)
    }
 -
@@ -1175,6 +1246,19 @@ index 52ebcfb..61061a6 100644
 +    assert.equal(state.stableBuildAvailable.value, false)
    }
  })
+diff --git a/src_assets/common/assets/web/tests/webAppearance.test.js b/src_assets/common/assets/web/tests/webAppearance.test.js
+index 05fd5c0..791bdd5 100644
+--- a/src_assets/common/assets/web/tests/webAppearance.test.js
++++ b/src_assets/common/assets/web/tests/webAppearance.test.js
+@@ -23,7 +23,7 @@ test('the WebUI registers the bundled pictures before the first theme component
+ })
+ 
+ test('the caption, navigation rail and both diagnostic exports receive the product name', () => {
+-  assert.equal(PRODUCT_NAME, 'Foundation Sunshine')
++  assert.equal(PRODUCT_NAME, 'EternalReSunshine')
+   const shell = read('../views/WebShell.vue')
+   assert.match(shell, /<MBrand [^>]*:name="PRODUCT_NAME"/)
+   assert.match(shell, /<MScene [^>]*:brand-name="PRODUCT_NAME"/)
 diff --git a/src_assets/common/assets/web/views/About.vue b/src_assets/common/assets/web/views/About.vue
 index 9a8fb25..7b6883c 100644
 --- a/src_assets/common/assets/web/views/About.vue
@@ -1247,6 +1331,60 @@ index 9a8fb25..7b6883c 100644
 +  if (['available', 'error'].includes(update.state.value)) sheet.value = true
  }
  const open = (url) => { openExternalUrl(url).catch((error) => console.error('Failed to open external URL:', error)) }
+ </script>
+diff --git a/src_assets/common/assets/web/views/Doctor.vue b/src_assets/common/assets/web/views/Doctor.vue
+index 6f44da5..9225ac2 100644
+--- a/src_assets/common/assets/web/views/Doctor.vue
++++ b/src_assets/common/assets/web/views/Doctor.vue
+@@ -15,20 +15,6 @@
+       @go="go"
+       @open="openUrl"
+       @restart="restart"
+-      @ai="askAi"
+-    />
+-    <LogDiagnosisModal
+-      :show="aiOpen"
+-      :config="ai.config"
+-      :isConfigLoading="ai.isConfigLoading.value"
+-      :isSavingConfig="ai.isSavingConfig.value"
+-      :isLoading="ai.isLoading.value"
+-      :result="ai.result.value"
+-      :error="ai.error.value"
+-      :localFindings="ai.localFindings.value"
+-      :localSuggestions="ai.localSuggestions.value"
+-      @close="aiOpen = false"
+-      @diagnose="diagnose"
+     />
+   </div>
+ </template>
+@@ -38,8 +24,6 @@ import { PRODUCT_NAME } from '../config/resources.js'
+ import { inject, onMounted, ref } from 'vue'
+ import { useI18n } from 'vue-i18n'
+ import { MDoctor } from 'foundation-ui/vue'
+-import LogDiagnosisModal from '../components/LogDiagnosisModal.vue'
+-import { useAiDiagnosis } from '../composables/useAiDiagnosis.js'
+ import { createUsbRootDoctor } from '../composables/useUsbRootDoctor.js'
+ import { useDiagnostics } from '../composables/useDiagnostics.js'
+ import { useUpdateStatus } from '../composables/useUpdateStatus.js'
+@@ -92,19 +76,4 @@ const go = (target) => {
+ const openUrl = (url) => { openExternalUrl(url).catch(() => {}) }
+ const restart = async () => { try { await apiFetch('/api/restart?reason=doctor', { method: 'POST' }) } catch { /* the connection drops while the host restarts */ } }
+ 
+-// 交给米塔 AI 分析: the log diagnosis of 日志与诊断, with the health check result in front of the log
+-const ai = useAiDiagnosis()
+-const aiOpen = ref(false)
+-const aiContext = ref('')
+-const askAi = async ({ prompt }) => {
+-  aiContext.value = prompt
+-  aiOpen.value = true
+-  await ai.loadConfig()
+-  await diagnose()
+-}
+-const diagnose = async () => {
+-  let logs = ''
+-  try { const r = await apiFetch('/api/logs'); logs = r.ok ? await r.text() : '' } catch { /* the result alone is analysed */ }
+-  await ai.diagnose(logs || ' ', { context: aiContext.value })
+-}
  </script>
 diff --git a/src_assets/common/assets/web/views/Downloads.vue b/src_assets/common/assets/web/views/Downloads.vue
 index aa63e36..eb78dab 100644
@@ -1436,6 +1574,75 @@ index 76077ad..271cd97 100644
  const stopAsk = ref(false)
  const restartAsk = ref(false)
  const notice = ref(false)
+diff --git a/src_assets/common/assets/web/views/Troubleshooting.vue b/src_assets/common/assets/web/views/Troubleshooting.vue
+index 1232477..73dc048 100644
+--- a/src_assets/common/assets/web/views/Troubleshooting.vue
++++ b/src_assets/common/assets/web/views/Troubleshooting.vue
+@@ -17,7 +17,6 @@
+       :notes="notes"
+       :disabled="disabled"
+       :labels="labels"
+-      :ai="aiSheet"
+       :log-loading="logs === 'Loading...'"
+       @open="openUrl"
+       @go="goPlace"
+@@ -87,7 +86,6 @@ import HelpPromos from '../components/common/HelpPromos.vue'
+ import ConfirmDialog from '../components/common/ConfirmDialog.vue'
+ import { useTroubleshooting } from '../composables/useTroubleshooting.js'
+ import { useLogout } from '../composables/useLogout.js'
+-import { useAiDiagnosis } from '../composables/useAiDiagnosis.js'
+ import { useDiagnostics } from '../composables/useDiagnostics.js'
+ import { useUpdateStatus } from '../composables/useUpdateStatus.js'
+ import { hostData } from '../composables/hostData.js'
+@@ -108,12 +106,6 @@ const startCard = useGuideCard('web-home', () => [])
+ const openGuide = async () => (await import('../utils/guideLauncher.js')).openGuide()
+ const { logout } = useLogout()
+ 
+-const {
+-  config: aiConfig, isConfigLoading: aiConfigLoading, isSavingConfig: aiSavingConfig, isLoading: aiLoading,
+-  result: aiResult, error: aiError, localFindings: aiLocalFindings, localSuggestions: aiLocalSuggestions,
+-  diagnose: aiDiagnose, loadConfig: loadAiConfig,
+-} = useAiDiagnosis()
+-const showDiagnosisModal = ref(false)
+ 
+ const {
+   platform, closeAppPressed, closeAppStatus, restartPressed, boomPressed,
+@@ -137,7 +129,6 @@ const confirmLogout = () => {
+   logout({ onLocalhost: () => { showLocalhostLogoutModal.value = true } })
+ }
+ const handleCopyConfig = () => copyConfig(t)
+-const openDiagnosis = async () => { showDiagnosisModal.value = true; await loadAiConfig() }
+ 
+ const DEV_TAP_THRESHOLD = 7
+ const DEV_TAP_TIMEOUT = 3000
+@@ -210,8 +201,6 @@ const commands = computed(() => ({
+   restart,
+   resetDisplay: platform.value === 'windows' ? resetDisplayDevicePersistence : undefined,
+   resetSettings: shell?.nav ? () => shell.nav.go('reset') : undefined,
+-  ai: openDiagnosis,
+-  diagnose: () => aiDiagnose(actualLogs.value),
+   downloadLogs,
+   copyLogs,
+   copyConfig: handleCopyConfig,
+@@ -224,18 +213,6 @@ const commands = computed(() => ({
+   boom: () => { showBoomConfirmModal.value = true },
+   logout: () => { showLogoutConfirmModal.value = true },
+ }))
+-const aiSheet = computed(() => ({
+-  show: showDiagnosisModal.value,
+-  config: aiConfig,
+-  isConfigLoading: aiConfigLoading.value,
+-  isSavingConfig: aiSavingConfig.value,
+-  isLoading: aiLoading.value,
+-  result: aiResult.value,
+-  error: aiError.value,
+-  localFindings: aiLocalFindings.value,
+-  localSuggestions: aiLocalSuggestions.value,
+-  onClose: () => { showDiagnosisModal.value = false },
+-}))
+ 
+ onMounted(async () => {
+   await Promise.all([loadPlatform(), refreshLogs()])
 diff --git a/src_assets/common/assets/web/views/WebShell.vue b/src_assets/common/assets/web/views/WebShell.vue
 index 007e9f7..146dc56 100644
 --- a/src_assets/common/assets/web/views/WebShell.vue

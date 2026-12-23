@@ -1,3 +1,44 @@
+diff --git a/src-tauri/build.rs b/src-tauri/build.rs
+index f2d7480..b2821d7 100644
+--- a/src-tauri/build.rs
++++ b/src-tauri/build.rs
+@@ -17,7 +17,6 @@ const LOCAL_ONLY_COMMANDS: &[&str] = &[
+     "update_file_mapping",
+     "install_file_mapping_menu",
+     "uninstall_file_mapping_menu",
+-    "capture_screenshot",
+     "hdr_enhanced_select_backend",
+     "set_global_nr_enabled",
+     "list_native_components",
+diff --git a/src-tauri/capabilities/desktop-pet-screenshot.json b/src-tauri/capabilities/desktop-pet-screenshot.json
+deleted file mode 100644
+index d3f5813..0000000
+--- a/src-tauri/capabilities/desktop-pet-screenshot.json
++++ /dev/null
+@@ -1,10 +0,0 @@
+-{
+-  "$schema": "../gen/schemas/desktop-schema.json",
+-  "identifier": "desktop-pet-screenshot",
+-  "description": "Allows only the bundled desktop pet toolbar to capture the primary display.",
+-  "windows": ["toolbar"],
+-  "local": true,
+-  "permissions": [
+-    "allow-capture-screenshot"
+-  ]
+-}
+diff --git a/src-tauri/src/app.rs b/src-tauri/src/app.rs
+index 18414a2..2689c06 100644
+--- a/src-tauri/src/app.rs
++++ b/src-tauri/src/app.rs
+@@ -88,8 +88,6 @@ pub fn setup_application(app: &mut App) -> Result<(), Box<dyn std::error::Error>
+         if desktop_settings.clipboard_sync_enabled {
+             crate::clipboard::auto_start();
+         }
+-        #[cfg(target_os = "windows")]
+-        crate::text_context::start(desktop_settings.text_context_enabled);
+     }
+     let mut tasks = BackgroundTasks(vec![windows::lifecycle::start_monitor(app_handle.clone())]);
+     #[cfg(target_os = "windows")]
 diff --git a/src-tauri/src/client_fingerprint_rules.rs b/src-tauri/src/client_fingerprint_rules.rs
 index 677518d..9ee5adb 100644
 --- a/src-tauri/src/client_fingerprint_rules.rs
@@ -87,6 +128,215 @@ index 0007013..fe0aa9f 100644
  fn agent_active() -> bool {
      lock_agent().enabled
  }
+diff --git a/src-tauri/src/commands.rs b/src-tauri/src/commands.rs
+index 3f67256..cf425df 100644
+--- a/src-tauri/src/commands.rs
++++ b/src-tauri/src/commands.rs
+@@ -1,11 +1,8 @@
+ use crate::windows;
+ use base64::Engine as _;
+ use log::{info, warn};
+-use serde::{Deserialize, Serialize};
+-use std::sync::{
+-    OnceLock,
+-    atomic::{AtomicBool, Ordering},
+-};
++use serde::Serialize;
++use std::sync::OnceLock;
+ use tauri::AppHandle;
+ use url::Url;
+ 
+@@ -239,175 +236,9 @@ pub async fn fetch_remote_bytes(
+     Ok(Some(RemoteBytesResponse { data_url, etag }))
+ }
+ 
+-// ===== AI API proxy (CORS bypass) =====
+-
+-/// HTTP client for AI API proxy requests.
+-fn ai_client() -> &'static reqwest::Client {
+-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+-    CLIENT.get_or_init(|| {
+-        reqwest::Client::builder()
+-            .pool_max_idle_per_host(3)
+-            .timeout(std::time::Duration::from_secs(120))
+-            .connect_timeout(std::time::Duration::from_secs(15))
+-            .build()
+-            .expect("Failed to create AI HTTP client")
+-    })
+-}
+-
+-#[derive(Debug, Deserialize)]
+-pub struct AiProxyRequest {
+-    pub url: String,
+-    pub method: String, // "GET" or "POST"
+-    pub headers: std::collections::HashMap<String, String>,
+-    pub body: Option<String>,
+-}
+-
+-/// Forward HTTP requests to external AI services.
+-#[tauri::command]
+-pub async fn ai_api_proxy(request: AiProxyRequest) -> Result<String, String> {
+-    let client = ai_client();
+-
+-    let mut req_builder = match request.method.to_uppercase().as_str() {
+-        "GET" => client.get(&request.url),
+-        "POST" => client.post(&request.url),
+-        _ => return Err(format!("Unsupported HTTP method: {}", request.method)),
+-    };
+-
+-    // Forward request headers.
+-    for (key, value) in &request.headers {
+-        req_builder = req_builder.header(key.as_str(), value.as_str());
+-    }
+-
+-    // Forward request body.
+-    if let Some(body) = &request.body {
+-        req_builder = req_builder.header("Content-Type", "application/json");
+-        req_builder = req_builder.body(body.clone());
+-    }
+-
+-    let response = req_builder
+-        .send()
+-        .await
+-        .map_err(|e| format!("AI API request failed: {}", e))?;
+-
+-    let status = response.status().as_u16();
+-    let body = response
+-        .text()
+-        .await
+-        .map_err(|e| format!("Failed to read AI API response: {}", e))?;
+-
+-    if status >= 400 {
+-        return Err(format!("{} - {}", status, utf8_prefix(&body, 500)));
+-    }
+-
+-    Ok(body)
+-}
+-
+-// ===== Desktop screenshot for pet vision =====
+-
+-static SCREENSHOT_CAPTURE_IN_PROGRESS: AtomicBool = AtomicBool::new(false);
+-
+-struct ScreenshotCaptureGuard;
+-
+-impl ScreenshotCaptureGuard {
+-    fn try_acquire() -> Result<Self, String> {
+-        SCREENSHOT_CAPTURE_IN_PROGRESS
+-            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+-            .map(|_| Self)
+-            .map_err(|_| "A screenshot capture is already in progress".to_string())
+-    }
+-}
+-
+-impl Drop for ScreenshotCaptureGuard {
+-    fn drop(&mut self) {
+-        SCREENSHOT_CAPTURE_IN_PROGRESS.store(false, Ordering::Release);
+-    }
+-}
+-
+-fn scaled_image_dimensions(width: u32, height: u32, max_dimension: u32) -> (u32, u32) {
+-    let max_dimension = max_dimension.max(1);
+-    let longest = width.max(height);
+-    if longest <= max_dimension || longest == 0 {
+-        return (width, height);
+-    }
+-
+-    let scale = max_dimension as f64 / longest as f64;
+-    (
+-        ((width as f64 * scale).round() as u32).max(1),
+-        ((height as f64 * scale).round() as u32).max(1),
+-    )
+-}
+-
+-/// Capture the primary display as a base64 JPEG.
+-#[tauri::command]
+-pub async fn capture_screenshot(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+-    use std::io::Cursor;
+-    use xcap::Monitor;
+-
+-    if window.label() != "toolbar" {
+-        return Err("Screenshot capture is only available to the desktop pet toolbar".to_string());
+-    }
+-
+-    // xcap uses a synchronous API, so capture on a blocking thread.
+-    tokio::task::spawn_blocking(|| {
+-        let _capture_guard = ScreenshotCaptureGuard::try_acquire()?;
+-
+-        let mut monitors =
+-            Monitor::all().map_err(|e| format!("Failed to enumerate monitors: {}", e))?;
+-        if monitors.is_empty() {
+-            return Ok(None);
+-        }
+-        let mut primary_index = None;
+-        for (index, monitor) in monitors.iter().enumerate() {
+-            if monitor
+-                .is_primary()
+-                .map_err(|e| format!("Failed to identify primary monitor: {}", e))?
+-            {
+-                primary_index = Some(index);
+-                break;
+-            }
+-        }
+-        let primary_index = primary_index.ok_or_else(|| "No primary monitor found".to_string())?;
+-        let monitor = monitors.swap_remove(primary_index);
+-
+-        let image = monitor
+-            .capture_image()
+-            .map_err(|e| format!("Screenshot failed: {}", e))?;
+-
+-        // Limit the longest edge to reduce token usage for both landscape and
+-        // portrait displays.
+-        let (w, h) = (image.width(), image.height());
+-        let (target_w, target_h) = scaled_image_dimensions(w, h, 1024);
+-        let resized = if (target_w, target_h) != (w, h) {
+-            image::imageops::resize(
+-                &image,
+-                target_w,
+-                target_h,
+-                image::imageops::FilterType::Triangle,
+-            )
+-        } else {
+-            image
+-        };
+-
+-        // JPEG does not support alpha.
+-        let rgb_image = image::DynamicImage::ImageRgba8(resized).to_rgb8();
+-
+-        // Encode as JPEG at quality 60.
+-        let mut buf = Cursor::new(Vec::new());
+-        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut buf, 60);
+-        rgb_image
+-            .write_with_encoder(encoder)
+-            .map_err(|e| format!("JPEG encoding failed: {}", e))?;
+-
+-        let b64 = base64::engine::general_purpose::STANDARD.encode(buf.into_inner());
+-        Ok(Some(format!("data:image/jpeg;base64,{}", b64)))
+-    })
+-    .await
+-    .map_err(|e| format!("Screenshot task failed: {}", e))?
+-}
+-
+ #[cfg(test)]
+ mod tests {
+-    use super::{is_allowed_asset_url, scaled_image_dimensions, utf8_prefix};
++    use super::{is_allowed_asset_url, utf8_prefix};
+ 
+     #[test]
+     fn utf8_prefix_stops_at_a_character_boundary() {
+@@ -417,13 +248,6 @@ mod tests {
+         assert_eq!(utf8_prefix(value, value.len()), value);
+     }
+ 
+-    #[test]
+-    fn screenshot_scaling_limits_the_longest_edge() {
+-        assert_eq!(scaled_image_dimensions(1920, 1080, 1024), (1024, 576));
+-        assert_eq!(scaled_image_dimensions(1080, 1920, 1024), (576, 1024));
+-        assert_eq!(scaled_image_dimensions(800, 600, 1024), (800, 600));
+-    }
+-
+     #[test]
+     fn remote_asset_url_requires_the_exact_https_cdn_host() {
+         assert!(is_allowed_asset_url(
 diff --git a/src-tauri/src/controllermeta.rs b/src-tauri/src/controllermeta.rs
 index 5e7fd9b..49d99f9 100644
 --- a/src-tauri/src/controllermeta.rs
@@ -274,6 +524,71 @@ index fb409b4..1d36b9b 100644
      run_test_switch();
  }
  
+diff --git a/src-tauri/src/desktop_settings.rs b/src-tauri/src/desktop_settings.rs
+index 3ed9933..f6d6d15 100644
+--- a/src-tauri/src/desktop_settings.rs
++++ b/src-tauri/src/desktop_settings.rs
+@@ -71,8 +71,8 @@ impl Default for DesktopSettings {
+             update_notify: true,
+             dev_mode: false,
+             log_level: "info".to_string(),
+-            toolbar_shortcut_enabled: true,
+-            text_context_enabled: true,
++            toolbar_shortcut_enabled: false,
++            text_context_enabled: false,
+             clipboard_files_enabled: true,
+             clipboard_sync_enabled: true,
+             keep_window_size_on_dpi_change: false,
+@@ -421,8 +421,6 @@ pub async fn save_desktop_settings(
+             return Err(error);
+         }
+     }
+-    #[cfg(target_os = "windows")]
+-    crate::text_context::set_enabled(settings.text_context_enabled);
+     apply_clipboard_files(settings.clipboard_files_enabled);
+     crate::tray::refresh_menu(&app);
+     crate::logger::set_log_level(&settings.log_level);
+@@ -495,8 +493,6 @@ pub fn reset_toolbar_shortcut(app: &AppHandle) -> Result<(), String> {
+ pub fn apply_startup_settings(app: &AppHandle, settings: &DesktopSettings) {
+     crate::logger::set_log_level(&settings.log_level);
+     apply_dev_mode(app, settings.dev_mode);
+-    #[cfg(target_os = "windows")]
+-    crate::text_context::set_enabled(settings.text_context_enabled);
+     apply_clipboard_files(settings.clipboard_files_enabled);
+     if let Err(e) = apply_auto_start(settings) {
+         log::warn!("Failed to reconcile GUI auto-start registration: {}", e);
+@@ -640,12 +636,12 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn toolbar_shortcut_is_enabled_by_default_and_for_legacy_settings() {
+-        assert!(DesktopSettings::default().toolbar_shortcut_enabled);
++    fn toolbar_shortcut_is_disabled_by_default_and_for_legacy_settings() {
++        assert!(!DesktopSettings::default().toolbar_shortcut_enabled);
+ 
+         let settings: DesktopSettings = serde_json::from_str(r#"{"autoStart":false}"#)
+             .expect("legacy desktop settings should deserialize");
+-        assert!(settings.toolbar_shortcut_enabled);
++        assert!(!settings.toolbar_shortcut_enabled);
+     }
+ 
+     #[test]
+@@ -672,12 +668,12 @@ mod tests {
+     }
+ 
+     #[test]
+-    fn text_context_observation_is_enabled_by_default_and_migrates() {
+-        assert!(DesktopSettings::default().text_context_enabled);
++    fn text_context_observation_is_disabled_by_default_and_migrates() {
++        assert!(!DesktopSettings::default().text_context_enabled);
+ 
+         let settings: DesktopSettings = serde_json::from_str(r#"{"autoStart":false}"#)
+             .expect("legacy desktop settings should deserialize");
+-        assert!(settings.text_context_enabled);
++        assert!(!settings.text_context_enabled);
+ 
+         let disabled: DesktopSettings =
+             serde_json::from_str(r#"{"textContextEnabled":false}"#)
 diff --git a/src-tauri/src/github_download.rs b/src-tauri/src/github_download.rs
 index 7b47274..bebcd9c 100644
 --- a/src-tauri/src/github_download.rs
@@ -353,18 +668,57 @@ index 7b47274..bebcd9c 100644
              "http://github.com/example/project/releases/download/v1/a.zip",
              "https://github.com.example.invalid/a.zip",
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
-index 0e22944..c604633 100644
+index 0e22944..7ff235d 100644
 --- a/src-tauri/src/main.rs
 +++ b/src-tauri/src/main.rs
-@@ -275,8 +275,6 @@ fn main() {
+@@ -275,10 +275,6 @@ fn main() {
              game_session::get_game_stats,
              game_session::focus_running_game,
              toolbar::create_toolbar_window,
 -            commands::fetch_speech_phrases,
 -            commands::fetch_remote_bytes,
-             commands::ai_api_proxy,
-             commands::capture_screenshot,
+-            commands::ai_api_proxy,
+-            commands::capture_screenshot,
              desktop_settings::get_desktop_settings,
+             desktop_settings::save_desktop_settings,
+             desktop_settings::load_toolbar_shortcut_status,
+diff --git a/src-tauri/src/tray.rs b/src-tauri/src/tray.rs
+index 6d3b8d5..b28a38d 100644
+--- a/src-tauri/src/tray.rs
++++ b/src-tauri/src/tray.rs
+@@ -467,8 +467,8 @@ const ZH_STRINGS: TrayStrings = TrayStrings {
+     restart: "重启 Sunshine",
+     recover_service: "重新启动 Sunshine 服务",
+     recovery_timeout: "Sunshine 服务未能在等待时间内恢复，请检查服务日志后重试。",
+-    tooltip: "Sunshine GUI",
+-    tooltip_admin: "Sunshine GUI (管理员)",
++    tooltip: "EternalReSunshine",
++    tooltip_admin: "EternalReSunshine (管理员)",
+     download_progress: "正在下载更新 {percent}%",
+     download_done: "更新已下载，可打开面板安装",
+     download_failed: "更新下载失败",
+@@ -561,8 +561,8 @@ const EN_STRINGS: TrayStrings = TrayStrings {
+     restart: "Restart Sunshine",
+     recover_service: "Restart Sunshine Service",
+     recovery_timeout: "The Sunshine service did not recover in time. Check the service log and try again.",
+-    tooltip: "Sunshine GUI",
+-    tooltip_admin: "Sunshine GUI (Admin)",
++    tooltip: "EternalReSunshine",
++    tooltip_admin: "EternalReSunshine (Admin)",
+     download_progress: "Downloading update {percent}%",
+     download_done: "Update downloaded; open the panel to install",
+     download_failed: "Update download failed",
+@@ -655,8 +655,8 @@ const JA_STRINGS: TrayStrings = TrayStrings {
+     restart: "Sunshine を再起動",
+     recover_service: "Sunshine サービスを再起動",
+     recovery_timeout: "Sunshine サービスが時間内に復旧しませんでした。サービスログを確認して再試行してください。",
+-    tooltip: "Sunshine GUI",
+-    tooltip_admin: "Sunshine GUI (管理者)",
++    tooltip: "EternalReSunshine",
++    tooltip_admin: "EternalReSunshine (管理者)",
+     download_progress: "更新をダウンロード中 {percent}%",
+     download_done: "更新をダウンロードしました。パネルを開いてインストールできます",
+     download_failed: "更新のダウンロードに失敗しました",
 diff --git a/src-tauri/src/tray/actions.rs b/src-tauri/src/tray/actions.rs
 index 1658783..e20a1c2 100644
 --- a/src-tauri/src/tray/actions.rs
@@ -554,7 +908,7 @@ index 979130f..113110c 100644
              assert!(MENU.contains(&format!("\"{id}\"")), "menu.rs has no '{id}'");
          }
 diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
-index a321545..d420ea0 100644
+index a321545..76e7ebb 100644
 --- a/src-tauri/src/update.rs
 +++ b/src-tauri/src/update.rs
 @@ -399,61 +399,44 @@ pub async fn check_for_updates_internal(
@@ -611,7 +965,7 @@ index a321545..d420ea0 100644
 -            info.is_latest = true;
 -            info.latest_note = note.map(|note| note.code().to_string());
 -            return Ok(Some(info));
-+const PATCH_VERSION: &str = "1.0.0";
++const PATCH_VERSION: &str = "1.1.0";
 +const PATCH_RELEASES: &str = "https://github.com/Wildlx3/sunshinev-modificado/releases";
 +
 +fn patch_version(tag: &str) -> Option<[u32; 3]> {
@@ -1079,7 +1433,7 @@ index a321545..d420ea0 100644
 -        "fallback_reason": mirror_miss.map(mirrorchyan::Miss::word),
 -        "skipped": skipped,
 -    }))
-+    Err(DownloadCommandError::new(DownloadErrorCode::NoVerifiedSource, "EternalSunshine portable: GitHub Releases".to_string()))
++    Err(DownloadCommandError::new(DownloadErrorCode::NoVerifiedSource, "EternalReSunshine portable: GitHub Releases".to_string()))
  }
  
  /// 查询更新安装包是否已在 temp 目录中完整下载（未命中返回 `None`）。
@@ -1162,7 +1516,7 @@ index a321545..d420ea0 100644
 -    .await
 +pub(crate) async fn repair_installation(_app: AppHandle) -> Result<(), String> {
 +    crate::utils::open_url_in_browser(PATCH_RELEASES);
-+    Err("EternalSunshine portable: extrae el ZIP de GitHub Releases en una carpeta nueva.".into())
++    Err("EternalReSunshine portable: extrae el ZIP de GitHub Releases en una carpeta nueva.".into())
  }
  
  #[tauri::command]
@@ -1260,7 +1614,7 @@ index a321545..d420ea0 100644
 -    {
 -        Err("此功能仅支持Windows".to_string())
 -    }
-+    Err("EternalSunshine portable: GitHub Releases".into())
++    Err("EternalReSunshine portable: GitHub Releases".into())
  }
  
  fn update_cache_marker_path() -> PathBuf {
@@ -1328,8 +1682,35 @@ index 6640e1b..cceb082 100644
              preferences.clone()
          };
          info!("📝 更新偏好设置: 包含预发布版本 = {include}");
+diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
+index e31ac8e..f46c1a5 100644
+--- a/src-tauri/tauri.conf.json
++++ b/src-tauri/tauri.conf.json
+@@ -1,7 +1,7 @@
+ {
+   "$schema": "https://schema.tauri.app/config/2",
+-  "productName": "Sunshine GUI",
+-  "version": "0.0.0-dev",
++  "productName": "EternalReSunshine",
++  "version": "1.1.0",
+   "identifier": "com.212333.app",
+   "build": {
+     "beforeDevCommand": "npm run dev:renderer",
+diff --git a/src/renderer/brandAssets.test.js b/src/renderer/brandAssets.test.js
+index 8f3ae73..033f404 100644
+--- a/src/renderer/brandAssets.test.js
++++ b/src/renderer/brandAssets.test.js
+@@ -19,7 +19,7 @@ test('the small windows (menu, toolbar, pin, latency clock, launch splash, tool
+ })
+ 
+ test('the components that show the product name get it from the panel', () => {
+-  assert.match(read('config/brand.js'), /PRODUCT_NAME = 'Foundation Sunshine'/)
++  assert.match(read('config/brand.js'), /PRODUCT_NAME = 'EternalReSunshine'/)
+   assert.match(read('components/SidebarMenu.vue'), /<MBrand class="panel-caption__brand" :name="PRODUCT_NAME"/)
+   assert.match(read('components/SidebarMenu.vue'), /<MScene [^\n]*:brand-name="PRODUCT_NAME"/)
+   for (const page of ['DiagnosticsPage', 'DoctorPage']) assert.match(read(`components/m3e/${page}.vue`), /:product="PRODUCT_NAME"/)
 diff --git a/src/renderer/components/ControlPanelPage.test.js b/src/renderer/components/ControlPanelPage.test.js
-index 39cbf79..0f73763 100644
+index 39cbf79..239cebb 100644
 --- a/src/renderer/components/ControlPanelPage.test.js
 +++ b/src/renderer/components/ControlPanelPage.test.js
 @@ -5,25 +5,16 @@ import { readFileSync } from 'node:fs'
@@ -1350,7 +1731,7 @@ index 39cbf79..0f73763 100644
 -  assert.match(css, /\.m-group:has\(> \.m-item\):has\(> \.m-fieldrow\) \{ gap: 2px; \}/)
 -  assert.match(css, /\.m-group:has\(> \.m-item\) > \.m-fieldrow \{ background: var\(--m-card\)/)
 -  assert.match(m3e('vue/MFieldItem.vue'), /slot="leading-icon"/)
-+test('only the stable EternalSunshine channel is shown', () => {
++test('only the stable EternalReSunshine channel is shown', () => {
 +  assert.match(page, /t.sidebar.stableChannel/)
 +  assert.doesNotMatch(page, /betaChannel|<MSourceList|cdkDraft/)
 +  assert.match(page, /Wildlx3\/sunshinev-modificado\/releases/)
@@ -1367,7 +1748,7 @@ index 39cbf79..0f73763 100644
  
  test('the Panel has no 退出登录 row: the WebUI keeps its own log out in a browser', () => {
 diff --git a/src/renderer/components/ControlPanelPage.vue b/src/renderer/components/ControlPanelPage.vue
-index 15e39e2..93d783e 100644
+index 15e39e2..2e98c8e 100644
 --- a/src/renderer/components/ControlPanelPage.vue
 +++ b/src/renderer/components/ControlPanelPage.vue
 @@ -8,27 +8,12 @@
@@ -1375,7 +1756,7 @@ index 15e39e2..93d783e 100644
        <MSection :title="t.sidebar.softwareUpdate">
          <MGroup>
 -          <MItem icon="info" :title="t.sidebar.currentVersion" :text="currentVersion">
-+          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalSunshine 1.0.0">
++          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.0">
              <template #trail><MButton variant="tonal" icon="refresh" :loading="checkingUpdate" @click="checkUpdate">{{ t.sidebar.checkUpdate }}</MButton></template>
            </MItem>
            <MItem icon="schedule" :title="t.sidebar.lastCheck" :text="lastCheck.text() || t.sidebar.notChecked" />
@@ -1397,7 +1778,7 @@ index 15e39e2..93d783e 100644
 -            </MItem>
 -          </template>
 +          <MItem icon="verified" :title="t.sidebar.updateChannel" :text="t.sidebar.stableChannel" />
-+          <MItem action icon="open_in_new" title="GitHub Releases · EternalSunshine" text="Wildlx3/sunshinev-modificado" @click="actions.openUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
++          <MItem action icon="open_in_new" title="GitHub Releases · EternalReSunshine" text="Wildlx3/sunshinev-modificado" @click="actions.openUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
          </MGroup>
        </MSection>
        <PanelOptions :locale="locale" />
@@ -1430,6 +1811,15 @@ index 15e39e2..93d783e 100644
  const props = defineProps({
    page: { type: String, required: true },
    tools: { type: Array, default: () => [] },
+@@ -122,7 +102,7 @@ const heading = computed(() => {
+   const s = t.value.sidebar
+   if (props.page === ROUTES.TOOLBOX) return { title: s.toolbox, description: s.toolboxDescription }
+   if (props.page === ROUTES.PANEL_SETTINGS) return { title: s.panelSettings, description: s.panelSettingsDescription }
+-  return { title: s.helpAbout, description: 'Foundation Sunshine' }
++  return { title: s.helpAbout, description: 'EternalReSunshine' }
+ })
+ const themeOptions = computed(() => [
+   { value: 'system', label: t.value.sidebar.systemTheme, icon: 'tonality' }, { value: 'light', label: t.value.sidebar.lightMode, icon: 'light_mode' }, { value: 'dark', label: t.value.sidebar.darkMode, icon: 'dark_mode' },
 @@ -132,20 +112,10 @@ const localeOptions = computed(() => {
    const systemName = LOCALE_NAMES[props.systemLocale] || props.systemLocale
    return [{ value: 'system', label: guide.value.intro.followSystem + ' · ' + systemName }, ...DESKTOP_LOCALES.map((code) => ({ value: code, label: LOCALE_NAMES[code] }))]
@@ -1561,7 +1951,7 @@ index 1169d2a..e18a048 100644
        <p>{{ h.restartText }}</p>
        <template #actions><MButton variant="text" @click="confirmRestart = false">{{ h.cancel }}</MButton><MButton @click="doRestart">{{ h.restart }}</MButton></template>
 diff --git a/src/renderer/components/SidebarMenu.vue b/src/renderer/components/SidebarMenu.vue
-index 7b737b9..ef7140d 100644
+index 7b737b9..8517fb7 100644
 --- a/src/renderer/components/SidebarMenu.vue
 +++ b/src/renderer/components/SidebarMenu.vue
 @@ -5,7 +5,7 @@
@@ -1582,11 +1972,21 @@ index 7b737b9..ef7140d 100644
        <template #list="{ entry, scene }">
          <MNavList
            :groups="listGroups(entry.rail)"
-@@ -62,10 +62,9 @@
+@@ -36,7 +36,6 @@
+         <Welcome v-else-if="entry.id === ROUTES.WELCOME" :key="guideRun" @close="closeWelcome" @open-privacy="closeWelcome(); router.navigate(ROUTES.ABOUT)" @webui-navigate="openWebUi" @open-doctor="openDoctor" />
+         <WebStreamSettings v-else-if="entry.id === ROUTES.WEB_STREAM" @close="goHome" />
+         <VddSettings v-else-if="entry.id === ROUTES.VDD_SETTINGS" @close="back" @webui-navigate="openWebUi" />
+-        <AiAssistant v-else-if="entry.id === ROUTES.AI_ASSISTANT" @close="back" />
+         <StreamHubPage v-else-if="entry.id === ROUTES.STREAM_HUB" :runtime="runtimeView" @open="onListNavigate" />
+         <SettingsHubPage v-else-if="entry.id === ROUTES.SETTINGS_HUB" :groups="settingsList.groups.value" :runtime="runtimeView" :focus="entry.params?.section || ''" @open="onListNavigate" />
+         <HdrEnhancedManager v-else-if="entry.id === ROUTES.HDR_ENHANCED" @manage-components="jumpTo(ROUTES.COMPONENTS)" />
+@@ -61,11 +60,10 @@
+           @open-reset="jumpTo(ROUTES.RESET)"
          />
          <ResetSettingsPage v-else-if="entry.id === ROUTES.RESET" @back="back" />
-         <DoctorPage v-else-if="entry.id === ROUTES.DOCTOR" :autostart="entry.params?.autostart || false" @go="goDoctorTarget" @restart="hostConn.restart('service')" @ai="askMita" />
+-        <DoctorPage v-else-if="entry.id === ROUTES.DOCTOR" :autostart="entry.params?.autostart || false" @go="goDoctorTarget" @restart="hostConn.restart('service')" @ai="askMita" />
 -        <MAnnouncementPage v-else-if="entry.id === ROUTES.ANNOUNCEMENTS" :items="announcements.list.value" :locale="locale" :acked-at="ackedAt" :open-id="entry.params?.id || ''" :on-refresh="() => announcements.refresh(true)" @dismiss="announcements.dismiss" @read="announcements.read" @open-url="actions_openExternal" @back="back" />
++        <DoctorPage v-else-if="entry.id === ROUTES.DOCTOR" :autostart="entry.params?.autostart || false" @go="goDoctorTarget" @restart="hostConn.restart('service')" />
          <DevHub v-else-if="entry.id === ROUTES.DEV_HUB" :locale="locale" :pages="devHubPages" @open="(p) => openRoute(p.route)" />
          <DeveloperPages v-else-if="DEV_PAGES.includes(entry.id)" :key="entry.id" :page="entry.id" :locale="locale" :version="currentVersion" :consent="telemetry.consent.value" :consent-ready="telemetry.loaded.value" :error-context="errorContext" :simulate-host="simulateHost" @disabled="leaveDeveloper" @notify="(text) => useNotify().snack(text)" />
 -        <AboutPage v-else-if="entry.id === ROUTES.ABOUT" :preview-loader="() => panelTelemetry.preview()" :current-version="currentVersion" :update-info="updateInfo" :locale="locale" :check="handleCheckForUpdates" :on-refresh="() => announcements.refresh(true)" :consent="telemetry.consent.value" @consent="telemetry.answer" :errors="telemetry.errors.value" @errors="telemetry.setErrors" support-link @open-update-source="router.navigate(ROUTES.PANEL_SETTINGS)" :include-prerelease="includePrerelease" @channel-change="setIncludePrerelease" @open-update="showUpdateDialog = true" @open="actions_openExternal" @open-developer="router.navigate(ROUTES.DEVELOPER)" />
@@ -1594,7 +1994,7 @@ index 7b737b9..ef7140d 100644
          <SyncSettingsPage
            v-else-if="entry.id === ROUTES.SYNC_FEATURES"
            :clipboard-sync-enabled="clipboardSyncEnabled"
-@@ -78,13 +77,11 @@
+@@ -78,13 +76,11 @@
            :tools="toolsMenuItems"
            :theme-mode="themeMode"
            :locale="locale" :locale-choice="localeChoice" :system-locale="systemLocale"
@@ -1608,7 +2008,7 @@ index 7b737b9..ef7140d 100644
            @webui-navigate="openWebUi"
            @open-guide="openWelcome"
            @open-remote="remoteOpen = true"
-@@ -105,27 +102,22 @@
+@@ -105,27 +101,22 @@
      </div>
      <MContextMenu ref="contextMenu" @select="onContextSelect" />
      <MContextProvider :locale="locale" :callbacks="ctxCallbacks" :capabilities="{ product: 'panel', developer: developerMode.enabled.value }" />
@@ -1637,7 +2037,7 @@ index 7b737b9..ef7140d 100644
      <MCoachMarks :locale="locale" storage-key="foundation.coach.panel" guide-key="foundation.guide.panel" />
      <MRemoteWindow v-model="remoteOpen" :locale="locale" :state="remoteData.state" :callbacks="remoteData.callbacks" />
      <MConnectDialog v-model="connect.open.value" v-model:tab="connect.tab.value" v-model:os="connect.os.value" :assets-of="connect.assetsOf" :version-of="connect.versionOf" :locale="locale" :qr="connect.matrix" :pair-qr="connect.pairQr" :count="hostClients.length" :latest="hostClients.length ? hostClients[hostClients.length - 1].name : ''" :close-label="t.m3e.home.done"
-@@ -133,7 +125,6 @@
+@@ -133,7 +124,6 @@
      <MPairPrompt :requests="pairing.requests.value" :locale="locale" @submit="onPairSubmit" @reject="(id) => pairing.reject(id)" @install="connect.show('install')" />
      <PanelPending :locale="locale" @go="onPendingGo" />
      <PanelBusyLayer />
@@ -1645,7 +2045,7 @@ index 7b737b9..ef7140d 100644
      <UpdateDialog
        v-if="showUpdateDialog"
        v-model="showUpdateDialog"
-@@ -149,7 +140,6 @@
+@@ -149,7 +139,6 @@
  import { isFrameEvent, postToFrame, sunshineFrame } from '../composables/frameOrigin.js'
  import { computed, defineAsyncComponent, getCurrentInstance, nextTick, provide, ref, toRef, watch, onMounted, onBeforeUnmount } from 'vue'
  import { sunshine, sunshineService, tools, openExternalUrl } from '../tauri-adapter.js'
@@ -1653,7 +2053,7 @@ index 7b737b9..ef7140d 100644
  import QRCode from 'qrcode'
  import { invoke } from '@tauri-apps/api/core'
  import { qrSvgDataUrl } from '../composables/qrSvg.js'
-@@ -158,12 +148,10 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
+@@ -158,12 +147,10 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
  import { installMenuPopup } from '../composables/menuPopup.js'
  import { installSearchShortcut } from '../composables/searchShortcut.js'
  import { installTrayTheme } from '../composables/trayTheme.js'
@@ -1668,7 +2068,13 @@ index 7b737b9..ef7140d 100644
  import { SEARCH_INDEX } from '@settings-data'
  import { settingsHash } from 'foundation-ui/settings/index.js'
  import { settingsLabel } from '../composables/settingsLabel.js'
-@@ -181,7 +169,6 @@ import StreamHubPage from './m3e/StreamHubPage.vue'
+@@ -175,13 +162,11 @@ import PanelWebHost from './PanelWebHost.vue'
+ import Welcome from './welcome.vue'
+ import { armStartGuide } from '../composables/startGuide.js'
+ import WebStreamSettings from './WebStreamSettings.vue'
+-import { mitaState, MITA_PENDING_PROMPT } from '../composables/mitaState.js'
+ import SettingsHubPage from './m3e/SettingsHubPage.vue'
+ import StreamHubPage from './m3e/StreamHubPage.vue'
  import ControlPanelPage from './ControlPanelPage.vue'
  import MicrophonePage from './m3e/MicrophonePage.vue'
  import UsbPage from './m3e/UsbPage.vue'
@@ -1676,15 +2082,25 @@ index 7b737b9..ef7140d 100644
  import ComponentStatusPage from './m3e/ComponentStatusPage.vue'
  import SunshineServicePage from './m3e/SunshineServicePage.vue'
  import { serviceTexts } from 'foundation-ui/service'
-@@ -243,7 +230,6 @@ const { t, locale, choice: localeChoice, setChoice: setLocaleChoice, systemLocal
+@@ -220,7 +205,6 @@ let rtssRefresh = 0
+ const refreshRtssInstall = () => import('@tauri-apps/api/core')
+   .then(({ invoke }) => readRtssInstall(invoke))
+   .catch(() => { if (rtssInstalled.value === null) rtssInstalled.value = false })
+-const AiAssistant = defineAsyncComponent(() => import('./AiAssistant.vue'))
+ const HdrEnhancedManager = defineAsyncComponent(() => import('./HdrEnhancedManager.vue'))
+ const RtssPage = defineAsyncComponent(() => import('./m3e/RtssPage.vue'))
+ const LiveSessionPage = defineAsyncComponent(() => import('./m3e/LiveSessionPage.vue'))
+@@ -242,8 +226,7 @@ const emit = defineEmits(['route-change', 'webui-navigate'])
+ const { t, locale, choice: localeChoice, setChoice: setLocaleChoice, systemLocale } = useI18n()
  const {
    isMaximized, isAdmin, showUpdateDialog, updateInfo, currentVersion, skippedVersion, router, themeMode, setTheme,
-   openVddSettings, openWelcome, openWebStream, openAiAssistant, openControllers, openRtxHdr, skipVersion,
+-  openVddSettings, openWelcome, openWebStream, openAiAssistant, openControllers, openRtxHdr, skipVersion,
 -  includePrerelease, setIncludePrerelease,
++  openVddSettings, openWelcome, openWebStream, openControllers, openRtxHdr, skipVersion,
  } = useSidebarState()
  const { minimizeWindow, toggleMaximize, closeWindow } = useWindowControls(isMaximized)
  // the shared appearance (wallpaper, colour, light/dark); light/dark goes through the panel's own theme switch
-@@ -316,11 +302,7 @@ useSystemNotices({
+@@ -316,11 +299,7 @@ useSystemNotices({
    update: () => ({ state: updateInfo.value && !updateInfo.value.is_latest ? 'available' : '', next: updateInfo.value?.version || '' }),
  })
  // the developers' answers to the feedback this window sent go to the same status button (and open in the sheet DevReportHost draws)
@@ -1697,16 +2113,16 @@ index 7b737b9..ef7140d 100644
  const actions_openExternal = (url) => openExternalUrl(url)
  const nav = router.nav
  // ---- the version in the caption bar and the notice of a waiting update (kept from the checks the updater already runs; nothing here asks the network)
-@@ -447,7 +429,7 @@ window.addEventListener('panel-force-host-state', forceHostState)
+@@ -447,7 +426,7 @@ window.addEventListener('panel-force-host-state', forceHostState)
  window.addEventListener('panel-force-proxy-state', forceProxyState)
  onBeforeUnmount(() => { window.removeEventListener('panel-force-host-state', forceHostState); window.removeEventListener('panel-force-proxy-state', forceProxyState) })
  // the pages of the panel itself, which work without the host: 面板设置, 个性化, 帮助与关于, 公告 (from the announcement feed), the diagnostics, 米塔 AI, the guide
 -const NEEDS_NO_HOST = new Set([ROUTES.DOCTOR, ROUTES.RESET, ROUTES.SUNSHINE_SERVICE, ROUTES.DEVELOPER, ROUTES.PANEL_SETTINGS, ROUTES.SYNC_FEATURES, ...APPEARANCE_ROUTES, ROUTES.AI_ASSISTANT, ROUTES.HELP, ROUTES.ABOUT, ROUTES.ANNOUNCEMENTS, ROUTES.SETTINGS_HUB, ROUTES.DIAGNOSTICS, ROUTES.WELCOME, ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEV_HUB])
-+const NEEDS_NO_HOST = new Set([ROUTES.DOCTOR, ROUTES.RESET, ROUTES.SUNSHINE_SERVICE, ROUTES.DEVELOPER, ROUTES.PANEL_SETTINGS, ROUTES.SYNC_FEATURES, ...APPEARANCE_ROUTES, ROUTES.AI_ASSISTANT, ROUTES.HELP, ROUTES.ABOUT, ROUTES.SETTINGS_HUB, ROUTES.DIAGNOSTICS, ROUTES.WELCOME, ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEV_HUB])
++const NEEDS_NO_HOST = new Set([ROUTES.DOCTOR, ROUTES.RESET, ROUTES.SUNSHINE_SERVICE, ROUTES.DEVELOPER, ROUTES.PANEL_SETTINGS, ROUTES.SYNC_FEATURES, ...APPEARANCE_ROUTES, ROUTES.HELP, ROUTES.ABOUT, ROUTES.SETTINGS_HUB, ROUTES.DIAGNOSTICS, ROUTES.WELCOME, ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEV_HUB])
  // The host cannot be used for one of three causes, and the content area is then ONE status page (MScene status): the host is down, it runs and does not answer, or the panel's own proxy does not answer the window.
  // The rail and the caption bar stay: the pages of the panel itself (NEEDS_NO_HOST) still work and open as always. What needs the host does not look live: the pages give way to the status page and are inert, the
  // frame stays mounted but hidden, so an unsaved edit is there when the connection is back, and 连接设备 (it pairs through the host) is disabled.
-@@ -468,21 +450,7 @@ function simulateHost(kind) {
+@@ -468,21 +447,7 @@ function simulateHost(kind) {
  }
  const back = () => nav.pop()
  // the way out of the error surface: the previous page, or the overview when there is none
@@ -1729,7 +2145,7 @@ index 7b737b9..ef7140d 100644
  const errorBack = () => { if (nav.canPop.value) nav.pop(); else router.navigate(ROUTES.HOME) }
  const osName = () => (typeof navigator === 'undefined' ? '' : String(navigator.userAgentData?.platform || navigator.platform || ''))
  // the last host log lines go along with a report (scrubbed by buildReport): read once at start, as the Web UI does
-@@ -497,8 +465,6 @@ const refreshLogs = async () => {
+@@ -497,8 +462,6 @@ const refreshLogs = async () => {
  }
  const errorContext = () => ({ product: 'panel', version: currentVersion.value || '', os: osName(), page: String(router.currentRoute.value || ''), locale: String(locale.value), logs: String(recentLogText.value || '').split('\n').slice(-40).join('\n'), components: `panel=${currentVersion.value || '?'}` })
  setErrorContext(errorContext)
@@ -1738,7 +2154,14 @@ index 7b737b9..ef7140d 100644
  const DEV_PAGES = [ROUTES.DEV_ISSUES, ROUTES.DEV_LOGS, ROUTES.DEV_API, ROUTES.DEV_FLAGS, ROUTES.DEV_BUILD, ROUTES.DEV_TESTS, ROUTES.DEVELOPER]
  const devHubPages = computed(() => [{ id: 'issues', route: ROUTES.DEV_ISSUES }, { id: 'logs', route: ROUTES.DEV_LOGS }, { id: 'api', route: ROUTES.DEV_API }, { id: 'flags', route: ROUTES.DEV_FLAGS }, { id: 'build', route: ROUTES.DEV_BUILD }, { id: 'tests', route: ROUTES.DEV_TESTS }, { id: 'options', route: ROUTES.DEVELOPER }])
  const leaveDeveloper = () => router.navigate(ROUTES.HOME)
-@@ -522,7 +488,7 @@ const railLabel = (id) => (id === 'developer' ? devmodeTexts(locale.value).rail
+@@ -516,13 +479,13 @@ const announcements = useAnnouncements({ locale, version: announceVersion })
+ const appearanceLabel = computed(() => settingsLabel(locale.value, 'shell.appearance', t.value.settings.appearance))
+ const announcementsUnread = announcements.unread
+ // a dot on the help rail while an update is waiting (the about page checks and opens the update sheet)
+-const rail = computed(() => railItems(t.value, { developer: devmodeTexts(locale.value).rail }).filter((item) => item.id !== 'developer' || developerMode.enabled.value).map((item) => (item.id === 'overview' && announcementsUnread.value ? { ...item, badge: announcementsUnread.value } : item.id === 'settings' && notice.value.dot ? { ...item, badge: 'dot' } : item.id === 'assistant' && mitaState.unread ? { ...item, badge: 'dot' } : item.id === 'developer' && devActivity.unseen.value ? { ...item, badge: 'dot' } : item)))
++const rail = computed(() => railItems(t.value, { developer: devmodeTexts(locale.value).rail }).filter((item) => item.id !== 'developer' || developerMode.enabled.value).map((item) => (item.id === 'overview' && announcementsUnread.value ? { ...item, badge: announcementsUnread.value } : item.id === 'settings' && notice.value.dot ? { ...item, badge: 'dot' } : item.id === 'developer' && devActivity.unseen.value ? { ...item, badge: 'dot' } : item)))
+ // the one-time thank-you line after the guided first run
+ const railLabel = (id) => (id === 'developer' ? devmodeTexts(locale.value).rail : id === 'appearance' ? appearanceLabel.value : t.value.m3e.nav[id])
  // Developer mode (seven taps on the version in 关于): the row of 开发者选项 in 系统, and the overlays the page chose, applied at start
  const developerMode = useDeveloperMode()
  const devActivity = useDevActivity() // the dot of the 开发者 rail: something new in the host's repository since the last look at Issue 与 PR
@@ -1747,7 +2170,24 @@ index 7b737b9..ef7140d 100644
  const runtimeView = computed(() => ({ ...runtime, developer: developerMode.enabled.value, dev: devmodeTexts(locale.value), developerTitle: developerTexts(locale.value).title, rtssInstalled: rtssInstalled.value === true, lines: settingsList.lines.value, statusTitle: statusTexts(locale.value).title, serviceTitle: serviceTexts(locale.value).title, diagTitle: diagnosticsTexts(locale.value).title, doctorTitle: doctorTexts(locale.value).title, resetTitle: resetTexts(locale.value).title }))
  const listItems = (id) => pageItems(t.value, id, runtimeView.value)
  // The stream settings are the shared model (categories in groups with a live line, search of every setting, recently used)
-@@ -675,21 +641,17 @@ onMounted(async () => {
+@@ -592,7 +555,6 @@ const syncSearchItems = computed(() => {
+     ['clipboardSyncEnabled', settings.clipboardSyncEnabled, 'content_paste', settings.clipboardSyncEnabledDesc],
+     ['sharing', fileSharing.title, 'folder_shared', fileSharing.sharedFoldersDesc],
+     ['explorerMenu', fileSharing.explorerMenu, 'link', fileSharing.explorerMenuDesc],
+-    ['textContextEnabled', settings.textContextEnabled, 'keyboard', settings.textContextEnabledDesc],
+     ['clipboardFilesEnabled', settings.clipboardFilesEnabled, 'file_copy', settings.clipboardFilesEnabledDesc],
+   ].map(([part, title, icon, keywords]) => ({ id: 'panel-sync:' + part, keyName: 'panel-sync:' + part, route: ROUTES.SYNC_FEATURES, params: { part }, title, path, icon, keywords }))
+ })
+@@ -604,8 +566,6 @@ const searchItems = computed(() => [
+       const item = pageItems(t.value, PAGES[id].rail, runtimeView.value).find((p) => p.id === id)
+       return item ? [{ id, title: item.label, path: railLabel(PAGES[id].rail), icon: item.icon, route: id, keywords: rowKeywords(ROW_OF_ROUTE[id]) }] : []
+     }),
+-  // 米塔 AI is a destination of the rail (no list pane): a result of its own, and one for the settings behind the gear of its chat
+-  { id: ROUTES.AI_ASSISTANT, title: t.value.m3e.nav.assistant, path: t.value.m3e.nav.main, icon: 'smart_toy', route: ROUTES.AI_ASSISTANT, keywords: rowKeywords('assistant') },
+   // 新手引导 is the page of the first run: found by its name and by what people type for it (it is a row of 帮助与关于 too)
+   { id: ROUTES.WELCOME, title: guideTexts(locale.value).guide, path: railLabel('help'), icon: 'rocket_launch', route: ROUTES.WELCOME, keywords: 'guide welcome wizard first run setup 向导 引导 首次 新手' },
+   // the rail of the window itself (音频, 显示与视频 ...): found by its name; the ones that are pages of their own (米塔 AI, 设置, 帮助) are listed above
+@@ -675,21 +635,17 @@ onMounted(async () => {
    pairing.start()
    window.addEventListener('message', onFramePin)
    try { const { listen } = await import('@tauri-apps/api/event'); unlistenConnect = await listen('open-connect', (event) => connect.show(event.payload?.tab === 'install' ? 'install' : 'pair')) } catch { /* not in the app window */ }
@@ -1770,7 +2210,7 @@ index 7b737b9..ef7140d 100644
  // what the buttons of 日志与诊断 do, from the search: the same host calls, the answer in the snackbar
  const hostAction = async (path, doneText, method = 'POST') => {
    try {
-@@ -724,7 +686,6 @@ const actionHandlers = {
+@@ -724,7 +680,6 @@ const actionHandlers = {
    doctor: () => openDoctor(),
    resetSettings: () => jumpTo(ROUTES.RESET),
    // 反馈: the form of MErrorHost (mounted below, so it is always there); the help page has the same row
@@ -1778,7 +2218,18 @@ index 7b737b9..ef7140d 100644
  }
  const searchDocs = computed(() => [
    ...settingDocs(searchItems.value, { prefix: settingsPlace, locale: locale.value }),
-@@ -843,7 +804,6 @@ const sceneTexts = computed(() => ({ resize: t.value.m3e.resize, main: t.value.m
+@@ -794,10 +749,6 @@ const goDoctorTarget = (target) => jumps.jump(() => {
+   if (kind === 'setting') { const entry = settingsList.searchItems.value.find((e) => e.keyName === id); if (entry) openSettingsRoute(entry) }
+   else DOCTOR_PAGES[id]?.()
+ })
+-const askMita = (prompt) => {
+-  try { sessionStorage.setItem(MITA_PENDING_PROMPT, prompt) } catch { /* the chat opens empty */ }
+-  router.navigate(ROUTES.AI_ASSISTANT)
+-}
+ const goDiagnosticsPlace = (place) => jumps.jump(() => {
+   if (place === 'drivers') router.navigate(ROUTES.COMPONENTS)
+   else if (place === 'encoder') openConfig({ tab: 'display', sub: 'encoders' })
+@@ -843,7 +794,6 @@ const sceneTexts = computed(() => ({ resize: t.value.m3e.resize, main: t.value.m
  const bar = computed(() => barItems(t.value).map((item) => (item.id === 'overview' && announcementsUnread.value ? { ...item, badge: announcementsUnread.value } : item.id === 'more' && notice.value.dot ? { ...item, badge: 'dot' } : item)))
  const barCur = computed(() => (router.currentRoute.value === ROUTES.SETTINGS_HUB ? 'settings-hub' : barCurrent(nav.rail.value)))
  const moreOpen = ref(false)
@@ -1786,7 +2237,16 @@ index 7b737b9..ef7140d 100644
  const moreGo = (action) => { moreOpen.value = false; setTimeout(action, 120) }
  const onRail = (item) => {
    if (item.id === 'settings-hub') { router.navigate(ROUTES.SETTINGS_HUB); return }
-@@ -911,7 +871,6 @@ const ctxCallbacks = {
+@@ -851,7 +801,7 @@ const onRail = (item) => {
+   if (item.id === 'config') { loadHostData(true); openConfig({ tab: 'general' }); router.navigate(ROUTES.CAT_CONFIG); return }
+   // the stream rail opens on its first page: the frame has to show it
+   if (item.id === 'stream') { router.navigate(ROUTES.CAT_STREAM); if (!isPhone()) emit('webui-navigate', webPathOf(ROUTES.WEB_CLIENTS)); return } // a phone has the stream hub: no page opens by itself
+-  router.navigate({ overview: ROUTES.HOME, settings: ROUTES.PANEL_SETTINGS, help: ROUTES.HELP, stream: ROUTES.CAT_STREAM, input: ROUTES.CAT_INPUT, audio: ROUTES.CAT_AUDIO, display: ROUTES.CAT_DISPLAY, system: ROUTES.CAT_SYSTEM, assistant: ROUTES.AI_ASSISTANT, developer: ROUTES.CAT_DEVELOPER }[item.id])
++  router.navigate({ overview: ROUTES.HOME, settings: ROUTES.PANEL_SETTINGS, help: ROUTES.HELP, stream: ROUTES.CAT_STREAM, input: ROUTES.CAT_INPUT, audio: ROUTES.CAT_AUDIO, display: ROUTES.CAT_DISPLAY, system: ROUTES.CAT_SYSTEM, developer: ROUTES.CAT_DEVELOPER }[item.id])
+   const first = nav.list.value && nav.defaultDetailOf(nav.list.value)
+   const path = first && webPathOf(first.id)
+   if (path) emit('webui-navigate', path)
+@@ -911,7 +861,6 @@ const ctxCallbacks = {
    openWebUi: async () => { const base = String((await sunshine.getUrl()) || ''); if (base) await openExternalUrl(base) },
    openDevtools: () => { invoke('dev_open_devtools').catch(() => useNotify().snack(devmodeTexts(locale.value).ctxDevtoolsFail)) },
    // 反馈此处的问题: the one feedback panel, with the page and what was under the pointer (the text shows in the panel and is not sent)
@@ -1794,7 +2254,7 @@ index 7b737b9..ef7140d 100644
    get pet() { return [{ id: 'pet-settings', label: contextTexts(locale.value).petSettings, icon: 'pets', run: () => openPanelPage('pet') }] },
  }
  // the rows that have a tile on the overview that opens them: 固定到概览 pins that tile (the same functions as the pin of the search results)
-@@ -940,7 +899,6 @@ const actions_openUrl = async (item) => {
+@@ -940,7 +889,6 @@ const actions_openUrl = async (item) => {
  // Old call sites speak in short ids; each maps to a destination.
  const openDestination = (id) => jumps.jump(() => {
    if (id === 'check-update') { handleCheckForUpdates(); return }
@@ -1802,8 +2262,69 @@ index 7b737b9..ef7140d 100644
    if (id.startsWith('setting:')) { const entry = searchItems.value.find((e) => e.keyName === id.slice(8)); if (entry) onSearch(entry); return }
    if (id === 'welcome') { openWelcome(); return }
    // the pairing sheet and the new application editor open at once: the Web pages read #pairing and #guide-add
+@@ -951,7 +899,7 @@ const openDestination = (id) => jumps.jump(() => {
+   if (id.startsWith('downloads:')) { emit('webui-navigate', `/downloads?platform=${encodeURIComponent(id.slice(10))}`); router.navigate(ROUTES.WEB_DOWNLOADS); return }
+   const web = { clients: ROUTES.WEB_CLIENTS, apps: ROUTES.WEB_APPS, settings: ROUTES.WEB_CONFIG, downloads: ROUTES.WEB_DOWNLOADS, password: ROUTES.WEB_PASSWORD }
+   if (id === 'settings') { openConfig({ tab: 'general' }); return }
+-  const route = web[id] || { gamepad: ROUTES.GAMEPAD, microphone: ROUTES.MICROPHONE, usb: ROUTES.USB, vdd: ROUTES.VDD_SETTINGS, quality: ROUTES.HDR_ENHANCED, components: ROUTES.COMPONENTS, diagnostics: ROUTES.DIAGNOSTICS, assistant: ROUTES.AI_ASSISTANT }[id]
++  const route = web[id] || { gamepad: ROUTES.GAMEPAD, microphone: ROUTES.MICROPHONE, usb: ROUTES.USB, vdd: ROUTES.VDD_SETTINGS, quality: ROUTES.HDR_ENHANCED, components: ROUTES.COMPONENTS, diagnostics: ROUTES.DIAGNOSTICS }[id]
+   if (route) openRoute(route)
+ })
+ const openRoute = (route) => {
+@@ -999,7 +947,7 @@ onBeforeUnmount(() => {
+   document.removeEventListener('visibilitychange', checkSharedFolders)
+ })
+ defineExpose({
+-  openVddSettings, openWelcome, openWebStream, openAiAssistant, openControllers, openRtxHdr, openPanelPage, openStartGuide,
++  openVddSettings, openWelcome, openWebStream, openControllers, openRtxHdr, openPanelPage, openStartGuide,
+   goHome, checkForUpdates: handleCheckForUpdates, router, followFrame,
+ })
+ </script>
+diff --git a/src/renderer/components/SyncSettingsPage.vue b/src/renderer/components/SyncSettingsPage.vue
+index 4639b9c..4b67eb3 100644
+--- a/src/renderer/components/SyncSettingsPage.vue
++++ b/src/renderer/components/SyncSettingsPage.vue
+@@ -24,8 +24,6 @@ const settingsBusy = ref(false)
+ const settingsDisabled = computed(() => !settingsReady.value || settingsBusy.value)
+ const page = ref(null)
+ const sharingSection = ref(null)
+-const advancedSection = ref(null)
+-const advancedOpen = ref(false)
+ const X = computed(() => panelExpertTexts(locale.value))
+ 
+ const clipboardSyncDisabled = computed(() => settings.value.clipboardSyncEnabled === false)
+@@ -120,11 +118,10 @@ function showTarget(target) {
+   target.focus({ preventScroll: true })
+ }
+ usePanelPart('sharing', () => showTarget(sharingSection.value))
+-for (const part of ['clipboardSyncEnabled', 'explorerMenu', 'advanced', 'textContextEnabled', 'clipboardFilesEnabled']) {
++for (const part of ['clipboardSyncEnabled', 'explorerMenu', 'clipboardFilesEnabled']) {
+   usePanelPart(part, () => {
+-    if (part === 'advanced' || part === 'textContextEnabled') advancedOpen.value = true
+     void nextTick(() => {
+-      const target = part === 'advanced' ? advancedSection.value : page.value?.querySelector('[data-panel-option="' + part + '"]')
++      const target = page.value?.querySelector('[data-panel-option="' + part + '"]')
+       showTarget(target)
+     })
+   })
+@@ -180,15 +177,6 @@ for (const part of ['clipboardSyncEnabled', 'explorerMenu', 'advanced', 'textCon
+           <p v-if="menuError" class="sync-settings__error" role="alert">{{ menuError }}</p>
+         </MSection>
+       </div>
+-      <div ref="advancedSection" tabindex="-1">
+-        <MExpander v-model:open="advancedOpen" :title="st.advanced">
+-          <MGroup>
+-            <MExpertItem :title="st.textContextEnabled" :value="settings.textContextEnabled ? X.enabled : X.disabled" :changed="Boolean(settings.textContextEnabled) !== defaultDesktopSettings.textContextEnabled" :desc="st.textContextEnabledDesc" :effect="X.textContext" :def-text="defaultDesktopSettings.textContextEnabled ? X.enabled : X.disabled" :texts="X" :disabled="settingsDisabled" tabindex="-1" data-panel-option="textContextEnabled" @reset="reset('textContextEnabled')">
+-              <MSwitch :disabled="settingsDisabled" :model-value="Boolean(settings.textContextEnabled)" :label="st.textContextEnabled" @update:model-value="set('textContextEnabled', $event)" />
+-            </MExpertItem>
+-          </MGroup>
+-        </MExpander>
+-      </div>
+     </div>
+     <MDialog :model-value="!!revoking" :title="fs.revoke" icon="delete" tone="warning" @update:model-value="(v) => { if (!v) revoking = null }">
+       <p>{{ revoking && fs.revokeConfirm.replace('{name}', revoking.name || revoking.id) }}</p>
 diff --git a/src/renderer/components/UpdateDialog.vue b/src/renderer/components/UpdateDialog.vue
-index d4625e1..366419a 100644
+index d4625e1..0dc5d6a 100644
 --- a/src/renderer/components/UpdateDialog.vue
 +++ b/src/renderer/components/UpdateDialog.vue
 @@ -1,416 +1,22 @@
@@ -1848,9 +2369,9 @@ index d4625e1..366419a 100644
 -      </div>
 -    </template>
 -  </MUpdateSheet>
-+  <MSheet v-model="visible" title="EternalSunshine · GitHub Releases" :close-label="t.updateDialog.close">
++  <MSheet v-model="visible" title="EternalReSunshine · GitHub Releases" :close-label="t.updateDialog.close">
 +    <MGroup>
-+      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalSunshine 1.0.0" />
++      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.0" />
 +      <MItem action icon="open_in_new" :title="t.sidebar.stableChannel" :text="updateInfo?.version || 'GitHub Releases'" @click="openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +    </MGroup>
 +  </MSheet>
@@ -2359,11 +2880,164 @@ index 18c0a05..fd57702 100644
  })
  defineExpose({ runCheck })
  </script>
+diff --git a/src/renderer/components/m3e/DiagnosticsPage.vue b/src/renderer/components/m3e/DiagnosticsPage.vue
+index 1565f5e..afb6896 100644
+--- a/src/renderer/components/m3e/DiagnosticsPage.vue
++++ b/src/renderer/components/m3e/DiagnosticsPage.vue
+@@ -18,7 +18,6 @@
+     :notes="notes"
+     :disabled="disabled"
+     :labels="labels"
+-    :ai="aiSheet"
+     @open="openUrl"
+     @go="goPlace"
+   >
+@@ -63,7 +62,6 @@ import { MDiagnostics, MDialog, MButton, MChip, MItem, diagnosticsTexts, guideTe
+ import { clipboardBundleFacts, clipboardStatusView, CLIPBOARD_SYNC_SETTING_PATH } from '../../composables/clipboardStatusView.js'
+ import { useDiagnostics } from '../../composables/useDiagnostics.js'
+ import { exportPanelLogs } from '../../composables/panelLogExport.js'
+-import { useLogDiagnosis } from '../../composables/useLogDiagnosis.js'
+ import { usbipStatusChannel, dualsenseStatusChannel, micStatusChannel, vigemStatusChannel } from '../../composables/deviceStatusStore.js'
+ import { openExternalUrl, sunshine } from '../../tauri-adapter.js'
+ import { saveThroughDialog } from '../../shared/saveDialog.js'
+@@ -110,7 +108,6 @@ const devices = async () => {
+   }
+ }
+ const diag = useDiagnostics({ devices })
+-const ai = useLogDiagnosis()
+ const boomAsk = ref(false)
+ const note = ref({ restart: '', resetDisplay: '', forceClose: '', boom: '' })
+ const busy = ref({ restart: false, resetDisplay: false, forceClose: false, boom: false })
+@@ -174,8 +171,6 @@ const commands = computed(() => ({
+   restart,
+   resetDisplay: diag.platform.value === 'windows' ? resetDisplay : undefined,
+   resetSettings: () => emit('open-reset'),
+-  ai: () => ai.open(),
+-  diagnose: () => ai.diagnose(diag.text.value),
+   downloadLogs,
+   copyLogs,
+   copyConfig,
+@@ -193,18 +188,6 @@ const labels = computed(() => ({
+   coach: { title: coachTexts(locale.value).rerun },
+   remote: { title: remoteTexts(locale.value).openText },
+ }))
+-const aiSheet = computed(() => ({
+-  show: ai.show.value,
+-  config: ai.config,
+-  isConfigLoading: ai.isConfigLoading.value,
+-  isSavingConfig: ai.isSavingConfig.value,
+-  isLoading: ai.isLoading.value,
+-  result: ai.result.value,
+-  error: ai.error.value,
+-  localFindings: ai.localFindings.value,
+-  localSuggestions: ai.localSuggestions.value,
+-  onClose: ai.close,
+-}))
+ const openUrl = (url) => { openExternalUrl(url) }
+ const goPlace = (place) => emit('go', place)
+ async function refreshLogs() {
+diff --git a/src/renderer/components/m3e/DoctorPage.vue b/src/renderer/components/m3e/DoctorPage.vue
+index 782707e..c668b46 100644
+--- a/src/renderer/components/m3e/DoctorPage.vue
++++ b/src/renderer/components/m3e/DoctorPage.vue
+@@ -16,7 +16,6 @@
+     @go="(target) => emit('go', target)"
+     @open="openExternalUrl"
+     @restart="emit('restart')"
+-    @ai="({ prompt }) => emit('ai', prompt)"
+   />
+ </template>
+ 
+diff --git a/src/renderer/components/m3e/PanelOptions.vue b/src/renderer/components/m3e/PanelOptions.vue
+index eb916e9..a2812be 100644
+--- a/src/renderer/components/m3e/PanelOptions.vue
++++ b/src/renderer/components/m3e/PanelOptions.vue
+@@ -5,8 +5,7 @@ import { useI18n } from '../../desktop/i18n/index.js'
+ import { defaultDesktopSettings, desktopSettings, failureReason, loadDesktopSettings, saveDesktopSettings } from '../../desktop/composables/useDesktopSettings.js'
+ import { bigScreenSettings, defaultBigScreenSettings, setBigScreenSetting } from '../../desktop/composables/useBigScreenSettings.js'
+ import { useLaunchHelpers } from '../../desktop/composables/useLaunchHelpers.js'
+-import { useDesktopPet } from '../../composables/useDesktopPet.js'
+-import { INTERVAL_PRESETS, JITTER_PRESETS, VISION_INTERVAL_PRESETS, usePetSpeech } from '../../composables/usePetSpeech.js'
++import { INTERVAL_PRESETS, JITTER_PRESETS, usePetSpeech } from '../../composables/usePetSpeech.js'
+ import { usePanelPart } from '../../composables/panelParts.js'
+ import { panelExpertTexts } from '../../composables/panelExpertTexts.js'
+ import { isTauriRuntime } from '../../desktop/composables/useTauri.js'
+@@ -101,18 +100,11 @@ const browseTool = (id) => async () => {
+ }
+ 
+ // ---- desktop pet ----
+-const { petEnabled, isObserving, observeInterval, pokeFailed, startObserving, stopObserving, setIntervalSeconds, poke } = useDesktopPet()
+-const consent = ref(false)
+ // the speech of the pet (what the old pet window had besides the desktop observation)
+ const speech = usePetSpeech()
+ const speechSeconds = computed(() => INTERVAL_PRESETS.map((v) => ({ value: v, label: v >= 60 ? `${v / 60} ${t.value.petTool.unitMin}` : `${v} ${t.value.petTool.unitSec}` })))
+ const jitterOptions = computed(() => JITTER_PRESETS.map((v) => ({ value: v, label: `${v}%` })))
+ const shortcutText = computed(() => (speech.shortcut.value.error ? t.value.petTool.toolbarShortcutStateError : speech.shortcut.value.enabled && !speech.shortcut.value.registered && !speech.shortcut.value.pending ? t.value.petTool.toolbarShortcutUnavailable : t.value.petTool.toolbarShortcutDesc))
+-const historyTime = (ts) => { const d = new Date(ts); return Number.isNaN(d.getTime()) ? '' : `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}` }
+-const petSeconds = computed({ get: () => Math.round(observeInterval.value / 1000), set: (v) => setIntervalSeconds(Number(v)) })
+-const intervals = computed(() => VISION_INTERVAL_PRESETS.map((value) => ({ value, label: value >= 60 ? `${value / 60} ${t.value.petTool.unitMin}` : `${value} ${t.value.petTool.unitSec}` })))
+-const togglePet = (on) => { if (!on) stopObserving(); else consent.value = true }
+-const acceptPet = () => { consent.value = false; startObserving() }
+ 
+ // ---- appearance: export and import (what the old theme editor offered as theme export and import) ----
+ const ap = useAppearance()
+@@ -225,27 +217,6 @@ const resetAll = async () => {
+     </MSection>
+ 
+     <!-- 桌面观察 -->
+-    <MSection :title="t.petTool.vision">
+-      <MGroup>
+-        <MSwitchItem :model-value="petEnabled" icon="visibility" :title="st.deskObserve" :info="t.petTool.visionHelp" :disabled="!speech.masterEnabled.value || !speech.aiReady.value" data-panel-option="deskObserve" @update:model-value="togglePet" />
+-        <MItem v-if="speech.masterEnabled.value && !speech.aiReady.value" icon="warning" :title="t.petTool.aiKeyMissing" :text="t.petTool.aiKeyMissingDesc" data-panel-option="petAiMissing" />
+-        <MItem v-if="speech.masterEnabled.value && petEnabled" icon="timer" :title="st.observeInterval" :text="petSeconds < 60 ? `${st.observeIntervalDesc} ⚠ ${t.petTool.visionCostHint}` : st.observeIntervalDesc" stack data-panel-option="observeInterval">
+-          <template #control><MSeg v-model="petSeconds" block :label="st.observeInterval" :options="intervals" /></template>
+-        </MItem>
+-        <MItem v-if="speech.masterEnabled.value && petEnabled" action icon="touch_app" :title="st.pokeMita" :text="pokeFailed ? t.petTool.pokeFailed : st.pokeMitaDesc" :disabled="isObserving || !speech.aiReady.value" data-panel-option="pokeMita" @click="poke">
+-          <template #trail><span class="m-item__count">{{ isObserving ? st.pokeBtnObserving : st.pokeBtn }}</span></template>
+-        </MItem>
+-        <MItem action icon="history" :title="t.petTool.visionHistory" :text="t.petTool.visionHistoryDesc" data-panel-option="petHistory" @click="speech.toggleHistory">
+-          <template #trail><span class="m-item__count">{{ t.petTool.visionHistoryView }}</span></template>
+-        </MItem>
+-        <template v-if="speech.historyOpen.value">
+-          <MItem v-if="!speech.history.value.length" icon="inbox" :title="t.petTool.visionHistoryEmpty" />
+-          <MItem v-for="(entry, i) in speech.history.value" :key="i" icon="schedule" :title="entry.text" :text="historyTime(entry.timestamp)" />
+-          <MItem v-if="speech.history.value.length" action icon="delete" :title="t.petTool.visionHistoryClear" data-panel-option="petHistoryClear" @click="speech.clearHistory" />
+-        </template>
+-      </MGroup>
+-      <MFooter>{{ t.petTool.visionDesc }}</MFooter>
+-    </MSection>
+ 
+     <!-- 快捷键 -->
+     <MSection :title="t.petTool.tabs.shortcuts">
+@@ -260,10 +231,6 @@ const resetAll = async () => {
+       <MItem action icon="restart_alt" :title="t.petTool.reset" :text="t.petTool.resetTooltip" data-panel-option="petReset" @click="speech.resetDefaults" />
+     </MGroup>
+   </MSheet>
+-  <MDialog v-model="consent" :title="t.petTool.visionPrivacyConfirm.title" icon="visibility" tone="info">
+-    <p>{{ t.petTool.visionPrivacyConfirm.message }}</p>
+-    <template #actions><MButton variant="text" @click="consent = false">{{ t.petTool.visionPrivacyConfirm.cancel }}</MButton><MButton @click="acceptPet">{{ t.petTool.visionPrivacyConfirm.accept }}</MButton></template>
+-  </MDialog>
+ 
+   <MSheet :model-value="sheet === 'expert'" :title="st.advanced" side="end" :close-label="fs.close" @update:model-value="closeSheet">
+     <MGroup>
+diff --git a/src/renderer/components/m3e/RtssPage.vue b/src/renderer/components/m3e/RtssPage.vue
+index 647327d..97525f6 100644
+--- a/src/renderer/components/m3e/RtssPage.vue
++++ b/src/renderer/components/m3e/RtssPage.vue
+@@ -63,7 +63,7 @@
+             <MItem v-for="group in groups" :key="group.id" stack :title="group.label">
+               <template #control><MChipSet :model-value="config.metrics" multiple :label="group.label" :options="group.metrics" @update:model-value="setMetrics" /></template>
+             </MItem>
+-            <MValueItem v-model="config.header_text" icon="title" :label="r.header" placeholder="☀ Foundation Sunshine" :help="r.cjk" :ok-label="r.ok" :cancel-label="r.cancel" />
++            <MValueItem v-model="config.header_text" icon="title" :label="r.header" placeholder="☀ EternalReSunshine" :help="r.cjk" :ok-label="r.ok" :cancel-label="r.cancel" />
+             <MChoiceItem v-model="config.interval_ms" icon="schedule" :title="r.interval" :options="INTERVALS.map((ms) => ({ value: ms, label: `${ms / 1000}s` }))" :cancel-label="r.cancel" />
+             <MItem v-for="c in COLORS" :key="c.key" :icon="c.icon" :title="r[c.label]" :value="'#' + config[c.key]">
+               <template #trail><label class="m-rtss__color"><span :style="{ background: '#' + config[c.key] }" /><input type="color" :value="'#' + config[c.key]" :aria-label="r[c.label]" @change="config[c.key] = $event.target.value.slice(1).toUpperCase()" /></label></template>
 diff --git a/src/renderer/components/m3e/aboutChannel.test.js b/src/renderer/components/m3e/aboutChannel.test.js
-index 9a9b931..8675277 100644
+index 9a9b931..ac596ab 100644
 --- a/src/renderer/components/m3e/aboutChannel.test.js
 +++ b/src/renderer/components/m3e/aboutChannel.test.js
-@@ -4,14 +4,11 @@ import { readFileSync } from 'node:fs'
+@@ -4,14 +4,45 @@ import { readFileSync } from 'node:fs'
  
  const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
  
@@ -2381,10 +3055,79 @@ index 9a9b931..8675277 100644
 +  assert.doesNotMatch(read('./AboutPage.vue'), /:update-channel=|@channel-change=/)
 +  assert.doesNotMatch(read('../SidebarMenu.vue'), /@channel-change=/)
 +  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
-+  assert.match(about, /Parche de EternalSunshine 1\.0\.0/)
++  assert.match(about, /Parche de EternalReSunshine 1\.1\.0/)
 +  assert.match(about, /Foundation Sunshine .*6b66314222be/)
 +  assert.doesNotMatch(about, /<MSplitButton|<MSeg /)
++})
++
++test('About checks the pinned original independently of the patch', async () => {
++  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
++  assert.match(about, /Foundation Sunshine \+ EternalReSunshine/)
++  assert.match(about, /@click="checkFoundation"/)
++  assert.match(about, /@click="onUpdate"/)
++  assert.doesNotMatch(about, /brandCards|m-about__brandcard|BILIBILI/)
++  const { checkOriginal } = await import('../../../../node_modules/foundation-ui/src/about/originalRelease.js')
++  const mock = (tag_name, prerelease = false) => async (url, options) => {
++    assert.equal(url, 'https://api.github.com/repos/AlkaidLab/foundation-sunshine/releases/latest')
++    assert.equal(options.credentials, 'omit')
++    return { ok: true, json: async () => ({ tag_name, draft: false, prerelease }) }
++  }
++  for (const [tag, newer] of [['v2026.1202.61647.杂鱼', false], ['2026.1222.211102.6b66314', false], ['v2026.1222.211103', true], ['v2027.101.1200', true]]) {
++    assert.deepEqual(await checkOriginal(mock(tag)), { tag, newer })
++  }
++  await assert.rejects(checkOriginal(mock('v2027.101.1200', true)))
++  await assert.rejects(checkOriginal(mock('v1.1.1')))
++  await assert.rejects(checkOriginal(async () => ({ ok: false, status: 403 })))
++})
++
++test('Spanish regional variants use the shared translations', async () => {
++  const { aboutTexts } = await import('../../../../node_modules/foundation-ui/src/about/texts.js')
++  const { captionTexts } = await import('../../../../node_modules/foundation-ui/src/nav/captionTexts.js')
++  const { searchTexts } = await import('../../../../node_modules/foundation-ui/src/search/texts.js')
++  const { connectTexts } = await import('../../../../node_modules/foundation-ui/src/clients/recommend.js')
++  for (const lang of ['es', 'es-MX', 'es_ES']) {
++    assert.equal(aboutTexts(lang).updateChannel, 'Canal de actualizaciones')
++    assert.equal(aboutTexts(lang).buildPackages.portable, 'Portátil')
++    assert.equal(captionTexts(lang).channels.stable, 'Estable')
++    assert.match(searchTexts(lang).placeholder, /^Buscar/)
++    assert.equal(connectTexts(lang).title, 'Conectar un dispositivo')
++  }
  })
+diff --git a/src/renderer/composables/aiClient.js b/src/renderer/composables/aiClient.js
+index 964c5fb..112d308 100644
+--- a/src/renderer/composables/aiClient.js
++++ b/src/renderer/composables/aiClient.js
+@@ -81,29 +81,7 @@ async function refreshSunshineProxyTarget() {
+  * Generic proxy for provider helper endpoints such as /models.
+  */
+ export async function proxyFetch(url, method, headers, body) {
+-  const tauri = window.__TAURI__
+-  if (tauri?.core?.invoke) {
+-    const result = await tauri.core.invoke('ai_api_proxy', {
+-      request: {
+-        url,
+-        method,
+-        headers: headers || {},
+-        body: body ? JSON.stringify(body) : null,
+-      },
+-    })
+-    return JSON.parse(result)
+-  }
+-
+-  const resp = await fetch(url, {
+-    method,
+-    headers: { ...headers, 'Content-Type': 'application/json' },
+-    body: body ? JSON.stringify(body) : undefined,
+-  })
+-  if (!resp.ok) {
+-    const error = await resp.text()
+-    throw new Error(`${resp.status} - ${error.substring(0, 200)}`)
+-  }
+-  return resp.json()
++  throw new Error("Mita AI disabled")
+ }
+ 
+ export function getApiType(providerValue) {
 diff --git a/src/renderer/composables/backFirstLevel.test.js b/src/renderer/composables/backFirstLevel.test.js
 index 0e72789..488246a 100644
 --- a/src/renderer/composables/backFirstLevel.test.js
@@ -2398,6 +3141,32 @@ index 0e72789..488246a 100644
  
  test('only pages opened over another page are pushed (they alone show Back beside a list)', () => {
    const pages = router.slice(router.indexOf('export const PAGES = {'), router.indexOf('export const RAILS'))
+diff --git a/src/renderer/composables/developerTools.js b/src/renderer/composables/developerTools.js
+index ba8cbd3..c8f6792 100644
+--- a/src/renderer/composables/developerTools.js
++++ b/src/renderer/composables/developerTools.js
+@@ -98,7 +98,7 @@ export function createDeveloperTools({ invoke, settings, locale = 'zh-CN', versi
+         within(tools.update.channel.get(), waits.channel, ''),
+       ])
+       return {
+-        product: 'Foundation Sunshine panel', version: version || info.app_version || '', channel: channel || '',
++        product: 'EternalReSunshine panel', version: version || info.app_version || '', channel: channel || '',
+         builds: [{ name: 'panel', sha: info.app_version || version || '' }], components: Array.isArray(components) ? components : [], host: host || '', os: info.os_version || '', arch: info.arch || dev.target || '', gpu: Array.isArray(gpus) ? gpus.join(', ') : '',
+         webview: dev.webview || '', display: displayText(win), locale,
+       }
+diff --git a/src/renderer/composables/developerTools.test.js b/src/renderer/composables/developerTools.test.js
+index 557b5f2..402486a 100644
+--- a/src/renderer/composables/developerTools.test.js
++++ b/src/renderer/composables/developerTools.test.js
+@@ -145,7 +145,7 @@ test('the developer pages are the rail 开发者 (only in developer mode), 开
+   assert.match(router, /\[ROUTES\.DEV_ISSUES\]: \{ rail: 'developer' \}/, 'Issue 与 PR is the first page of the rail')
+   assert.match(router, /\[ROUTES\.DEVELOPER\]: \{ rail: 'developer' \}/)
+   assert.ok(router.indexOf('[ROUTES.DEV_ISSUES]: {') < router.indexOf('[ROUTES.DEVELOPER]: {'))
+-  assert.match(router, /RAILS = \[[^\]]*'assistant', 'developer', 'settings', 'help'\]/, 'above 面板设置 and 帮助与关于')
++  assert.match(router, /RAILS = \[[^\]]*'system', 'developer', 'settings', 'help'\]/, 'above 面板设置 and 帮助与关于')
+   assert.match(nav, /const developer = runtime\.developer \?/)
+   assert.match(nav, /\.\.\.developer,/, 'the 系统 list keeps its link')
+   assert.match(nav, /if \(!runtime\.developer \|\| !D\) return \[\]/, 'no rows while developer mode is off')
 diff --git a/src/renderer/composables/hostConnecting.test.js b/src/renderer/composables/hostConnecting.test.js
 index 63e059c..8bca9f8 100644
 --- a/src/renderer/composables/hostConnecting.test.js
@@ -2415,6 +3184,84 @@ index 63e059c..8bca9f8 100644
  })
  
  test('构建与组件: the panel asks the inventory of everything installed, and a failing command leaves the table to the panel row', async () => {
+diff --git a/src/renderer/composables/panelNav.js b/src/renderer/composables/panelNav.js
+index 4b93c23..46a4248 100644
+--- a/src/renderer/composables/panelNav.js
++++ b/src/renderer/composables/panelNav.js
+@@ -6,7 +6,7 @@ import { ROUTES, RAILS } from './useRouter.js'
+  */
+ export function railItems(t, labels = {}) {
+   const n = t.m3e.nav
+-  const icons = { overview: 'home', stream: 'cast_connected', config: 'tune', input: 'sports_esports', audio: 'volume_up', display: 'desktop_windows', system: 'build', assistant: 'smart_toy', settings: 'settings', help: 'help', developer: 'terminal' }
++  const icons = { overview: 'home', stream: 'cast_connected', config: 'tune', input: 'sports_esports', audio: 'volume_up', display: 'desktop_windows', system: 'build', settings: 'settings', help: 'help', developer: 'terminal' }
+   return RAILS.map((id) => ({ id, icon: icons[id], label: labels[id] ?? n[id] }))
+ }
+ 
+@@ -16,7 +16,7 @@ export const ROW_OF_ROUTE = {
+   [ROUTES.WEB_DISPLAY_OUTPUT]: 'display-output', [ROUTES.WEB_DISPLAY_MODES]: 'display-modes', [ROUTES.WEB_DISPLAY_ENCODERS]: 'display-encoders', [ROUTES.WEB_DISPLAY_ADVANCED]: 'display-advanced', [ROUTES.WEB_DISPLAY_HDR]: 'display-hdr', [ROUTES.WEB_AUDIO_SOUND]: 'audio-output',
+   [ROUTES.VDD_SETTINGS]: 'vdd', [ROUTES.HDR_ENHANCED]: 'quality', [ROUTES.COMPONENT_STATUS]: 'components', [ROUTES.DIAGNOSTICS]: 'diagnostics', [ROUTES.NETWORK_OVERVIEW]: 'network', [ROUTES.TOOLBOX]: 'toolbox',
+   [ROUTES.LATENCY_CLOCK]: 'latency-clock', [ROUTES.TEST_TOOLS]: 'test-tools', [ROUTES.STREAM_TIMER]: 'stream-timer',
+-  [ROUTES.PANEL_SETTINGS]: 'panel', [ROUTES.HELP]: 'help', [ROUTES.AI_ASSISTANT]: 'assistant',
++  [ROUTES.PANEL_SETTINGS]: 'panel', [ROUTES.HELP]: 'help',
+   [ROUTES.LIVE_SESSION]: 'session', [ROUTES.RTSS]: 'rtss', [ROUTES.SUNSHINE_SERVICE]: 'service',
+   [ROUTES.CFG_APPEARANCE]: 'appearance-theme', [ROUTES.CFG_FROST]: 'appearance-frost', [ROUTES.CFG_OVERVIEW]: 'appearance-home', [ROUTES.CFG_TRAY]: 'appearance-tray',
+ }
+@@ -96,14 +96,13 @@ export function pageItems(t, rail, runtime = {}) {
+ 
+ // The bottom bar of a narrow window (the Material navigation bar takes three to five destinations; nine crammed their labels): the overview, the stream,
+ // ONE entry for the four settings categories (it opens a list of them), 米塔 AI, and 更多 (panel settings, help and about, search, sponsor).
+-export const BAR_GROUP_OF = { overview: 'overview', stream: 'stream', config: 'settings-hub', input: 'settings-hub', audio: 'settings-hub', display: 'settings-hub', system: 'settings-hub', assistant: 'assistant', settings: 'more', help: 'more', appearance: 'more', developer: 'more' }
++export const BAR_GROUP_OF = { overview: 'overview', stream: 'stream', config: 'settings-hub', input: 'settings-hub', audio: 'settings-hub', display: 'settings-hub', system: 'settings-hub', settings: 'more', help: 'more', appearance: 'more', developer: 'more' }
+ export function barItems(t) {
+   const n = t.m3e.nav
+   return [
+     { id: 'overview', icon: 'home', label: n.overview },
+     { id: 'stream', icon: 'cast_connected', label: n.stream },
+     { id: 'settings-hub', icon: 'tune', label: n.barSettings },
+-    { id: 'assistant', icon: 'smart_toy', label: n.assistant },
+     { id: 'more', icon: 'more_horiz', label: n.barMore },
+   ]
+ }
+diff --git a/src/renderer/composables/panelNav.test.js b/src/renderer/composables/panelNav.test.js
+index 361648b..57a9276 100644
+--- a/src/renderer/composables/panelNav.test.js
++++ b/src/renderer/composables/panelNav.test.js
+@@ -8,28 +8,17 @@ import { en } from '../desktop/i18n/en.js'
+ const router = fs.readFileSync(new URL('./useRouter.js', import.meta.url), 'utf8')
+ const nav = fs.readFileSync(new URL('./panelNav.js', import.meta.url), 'utf8')
+ 
+-test('米塔 AI is a destination of the rail, the chat takes the whole width, and it has left the 系统 list', () => {
+-  assert.match(router, /export const RAILS = \[[^\]]*'system', 'assistant', 'developer', 'settings'/)
+-  assert.match(router, /\[ROUTES\.AI_ASSISTANT\]: \{ rail: 'assistant', list: false \}/)
+-  const system = nav.slice(nav.indexOf('system: ['), nav.indexOf('],', nav.indexOf('system: [')))
+-  assert.ok(!/AI_ASSISTANT/.test(system), 'not in the 系统 list')
+-  assert.match(nav, /assistant: 'smart_toy'/, 'a monochrome Material Symbol like every other destination')
+-  assert.ok(!/mita-rail|image:/.test(nav), 'no colour picture in the rail')
+-})
+-test('米塔 AI is labelled 米塔 AI (Mita AI), never AI 助手', () => {
+-  for (const [t, label, banned] of [[zh, '米塔 AI', /AI 助手/], [en, 'Mita AI', /AI Assistant/i]]) {
+-    assert.equal(t.m3e.nav.assistant, label)
+-    assert.equal(t.aiAssistant.title, label)
+-    assert.equal(t.sidebar.aiAssistant, label)
+-    assert.ok(!banned.test(t.aiAssistant.title))
+-  }
++
++test('the rail, narrow bar and router have no AI assistant', () => {
++  assert.doesNotMatch(router + nav, /AI_ASSISTANT|ai-assistant|'assistant'/)
++  assert.match(router, /'system', 'developer', 'settings'/)
+ })
+ 
+-test("the bottom bar of a narrow window has five destinations with full labels and the settings categories behind one", async () => {
++test("the bottom bar of a narrow window has four destinations with full labels and the settings categories behind one", async () => {
+   const src = fs.readFileSync(new URL("./panelNav.js", import.meta.url), "utf8")
+   const ids = [...src.slice(src.indexOf("export function barItems")).matchAll(/id: \x27([a-z-]+)\x27, icon/g)].map((m) => m[1])
+-  assert.deepEqual(ids, ["overview", "stream", "settings-hub", "assistant", "more"], "three to five, as the Material navigation bar has")
+-  for (const [lang, max] of [[zh, 6], [en, 10]]) { const n = lang.m3e.nav; for (const label of [n.overview, n.stream, n.barSettings, n.assistant, n.barMore]) assert.ok(label && [...label].length <= max, label) }
++  assert.deepEqual(ids, ["overview", "stream", "settings-hub", "more"], "three to five, as the Material navigation bar has")
++  for (const [lang, max] of [[zh, 6], [en, 10]]) { const n = lang.m3e.nav; for (const label of [n.overview, n.stream, n.barSettings, n.barMore]) assert.ok(label && [...label].length <= max, label) }
+   const map = Object.fromEntries([...src.matchAll(/(\w+): \x27(overview|stream|settings-hub|assistant|more)\x27/g)].map((m) => [m[1], m[2]]))
+   for (const rail of ["config", "input", "display", "system"]) assert.equal(map[rail], "settings-hub", rail)
+   assert.equal(map.settings, "more"); assert.equal(map.help, "more")
 diff --git a/src/renderer/composables/panelTelemetry.js b/src/renderer/composables/panelTelemetry.js
 deleted file mode 100644
 index c9b633c..0000000
@@ -2602,6 +3449,76 @@ index 76c249e..a2341c5 100644
 +  assert.doesNotMatch(toolbar, /assets[.]alkaidlab|fetch_remote_bytes|fetch_speech_phrases/)
 +  assert.match(toolbar, /toolbar-spritesheet[.]webp/)
  })
+diff --git a/src/renderer/composables/petSettings.test.js b/src/renderer/composables/petSettings.test.js
+index 84a8c1b..3db2bce 100644
+--- a/src/renderer/composables/petSettings.test.js
++++ b/src/renderer/composables/petSettings.test.js
+@@ -9,10 +9,10 @@ const sheet = fs.readFileSync(new URL('../components/m3e/PanelOptions.vue', impo
+ const speech = fs.readFileSync(new URL('./usePetSpeech.js', import.meta.url), 'utf8')
+ 
+ test('the pet sheet has the five controls of the old pet window', () => {
+-  for (const id of ['petMaster', 'petLanguage', 'petRandom', 'petSpeechInterval', 'petJitter', 'deskObserve', 'observeInterval', 'pokeMita', 'petAiMissing', 'petShortcut', 'petShortcutError', 'petShortcutUnavailable']) assert.ok(sheet.includes(`data-panel-option="${id}"`), id)
++  for (const id of ['petMaster', 'petLanguage', 'petRandom', 'petSpeechInterval', 'petJitter', 'petShortcut', 'petShortcutError', 'petShortcutUnavailable']) assert.ok(sheet.includes(`data-panel-option="${id}"`), id)
+ })
+-test('the pet sheet has its three buttons: the history (view, clear) and the defaults', () => {
+-  for (const id of ['petHistory', 'petHistoryClear', 'petReset']) assert.ok(sheet.includes(`data-panel-option="${id}"`), id)
++test('the pet keeps its reset button', () => {
++  for (const id of ['petReset']) assert.ok(sheet.includes(`data-panel-option="${id}"`), id)
+ })
+ test('the speech writes the keys of the pet and tells it, as the old window did', () => {
+   for (const key of ['PET_MASTER_KEY', 'PET_RANDOM_ENABLED_KEY', 'PET_RANDOM_INTERVAL_KEY', 'PET_RANDOM_JITTER_KEY']) assert.ok(speech.includes(`write(${key}`) || speech.includes(`persist(${key}`), key)
+@@ -27,16 +27,11 @@ test('the pet on or off is the first row of the sheet, and the row of 面板设
+   assert.ok(sheet.indexOf('data-panel-option="petMaster"', at) < sheet.indexOf('data-panel-option="petRandom"', at), 'the master switch comes first')
+   assert.match(sheet, /:text="speech\.masterEnabled\.value \? st\.petOn : st\.petOff" data-panel-option="pet"/)
+ })
+-test('the groups of the sheet: 对话, 桌面观察, 快捷键, then the reset', () => {
++test('the groups of the sheet: 对话, 快捷键, then the reset', () => {
+   const at = sheet.indexOf("sheet === 'pet'")
+-  const marks = ['t.petTool.tabs.speech', 't.petTool.vision', 't.petTool.tabs.shortcuts', 'data-panel-option="petReset"'].map((m) => sheet.indexOf(m, at))
++  const marks = ['t.petTool.tabs.speech', 't.petTool.tabs.shortcuts', 'data-panel-option="petReset"'].map((m) => sheet.indexOf(m, at))
+   assert.ok(marks.every((m) => m > at) && marks.every((m, i) => i === 0 || m > marks[i - 1]), String(marks))
+ })
+-test('the desktop observation asks for consent and needs a configured assistant', () => {
+-  assert.match(sheet, /const togglePet = \(on\) => \{ if \(!on\) stopObserving\(\); else consent\.value = true \}/)
+-  assert.match(sheet, /:disabled="!speech\.masterEnabled\.value \|\| !speech\.aiReady\.value"/)
+-  assert.match(speech, /\/api\/ai\/config/)
+-})
+ 
+ // the pet's own menu: a right click or a long press opens it, and the entries to hide the pet and to open its settings are words, not guesses
+ const pet = fs.readFileSync(new URL('../toolbar/ToolbarApp.vue', import.meta.url), 'utf8')
+@@ -52,3 +47,10 @@ test('the pet menu opens on a right click and on a long press, and says what its
+   assert.equal(en.toolbar.close, 'Hide pet')
+   assert.equal(en.toolbar.petSettings, 'Pet settings…')
+ })
++
++test('desktop pet starts muted and cannot observe the screen', () => {
++  const config = fs.readFileSync(new URL('./petSpeechConfig.js', import.meta.url), 'utf8')
++  assert.match(config, /readBool\(PET_MASTER_KEY, false\)/)
++  assert.match(speech, /masterEnabled.value = false/)
++  assert.doesNotMatch(pet + sheet + speech, /capture_screenshot|tryVisionSpeech|callVisionLLM|visionHistory|deskObserve|\/api\/ai\//)
++})
+diff --git a/src/renderer/composables/petSpeechConfig.js b/src/renderer/composables/petSpeechConfig.js
+index 81bef25..f921afd 100644
+--- a/src/renderer/composables/petSpeechConfig.js
++++ b/src/renderer/composables/petSpeechConfig.js
+@@ -52,7 +52,7 @@ function readInt(key, fallback, min, max) {
+ }
+ 
+ export function loadMasterEnabled() {
+-  return readBool(PET_MASTER_KEY, true)
++  return readBool(PET_MASTER_KEY, false)
+ }
+ 
+ export function loadRandomEnabled() {
+@@ -68,7 +68,7 @@ export function loadJitterPercent() {
+ }
+ 
+ export function loadVisionEnabled() {
+-  return readBool(PET_VISION_ENABLED_KEY, false)
++  return false
+ }
+ 
+ export function loadVisionIntervalSec() {
 diff --git a/src/renderer/composables/proxyGate.test.js b/src/renderer/composables/proxyGate.test.js
 index 8032193..aebc950 100644
 --- a/src/renderer/composables/proxyGate.test.js
@@ -2614,6 +3531,31 @@ index 8032193..aebc950 100644
 +  for (const route of ['PANEL_SETTINGS', 'HELP', 'ABOUT']) assert.match(set, new RegExp(`ROUTES\\.${route}\\b`), `${route} works without the host`)
    assert.match(set, /\.\.\.APPEARANCE_ROUTES\b/, 'the four pages of 个性化 work without the host')
  })
+diff --git a/src/renderer/composables/rtssTools.js b/src/renderer/composables/rtssTools.js
+index 077984b..01f4a4e 100644
+--- a/src/renderer/composables/rtssTools.js
++++ b/src/renderer/composables/rtssTools.js
+@@ -16,7 +16,7 @@ export const MONITORING_DEFAULTS = Object.freeze({
+   label_color: 'AAAAAA',
+   value_color: '00FF00',
+   font_size: 0,
+-  header_text: '☀ Foundation Sunshine',
++  header_text: '☀ EternalReSunshine',
+ })
+ 
+ /** The monitoring style the tool window saved (or the defaults). */
+diff --git a/src/renderer/composables/toolsRegistry.js b/src/renderer/composables/toolsRegistry.js
+index 52dc0f6..cedb384 100644
+--- a/src/renderer/composables/toolsRegistry.js
++++ b/src/renderer/composables/toolsRegistry.js
+@@ -50,7 +50,6 @@ export function createNavigationGroups(ctx) {
+       label: labels.sectionAssist,
+       items: [
+         routeItem('toolbox', 'build', labels.toolbox, ROUTES.TOOLBOX),
+-        routeItem('ai-assistant', 'wand_stars', labels.aiAssistant, ROUTES.AI_ASSISTANT),
+         ...(import.meta.env.DEV ? [routeItem('web-stream', 'link', labels.webStream, ROUTES.WEB_STREAM)] : []),
+       ],
+     },
 diff --git a/src/renderer/composables/trayWiring.test.js b/src/renderer/composables/trayWiring.test.js
 index 6073d42..4e4deee 100644
 --- a/src/renderer/composables/trayWiring.test.js
@@ -2641,11 +3583,108 @@ index 6073d42..4e4deee 100644
    for (const key of ['resolution', 'refresh', 'dpi', 'bitrate']) assert.ok(inputRs.includes(`"${key}" =>`), `popup_input::set has no arm for ${key}`)
    // the host is the one that writes: runtime bitrate for the selected session, DisplayConfig (dpi_scale::set_scale) for the scale, Win32 for the modes
    assert.ok(inputRs.includes('sunshine::change_bitrate(session.client_name, kbps as u32).await?'))
+diff --git a/src/renderer/composables/usePetSpeech.js b/src/renderer/composables/usePetSpeech.js
+index 0bb8d9d..4d8a9d3 100644
+--- a/src/renderer/composables/usePetSpeech.js
++++ b/src/renderer/composables/usePetSpeech.js
+@@ -1,20 +1,16 @@
+-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
++import { onMounted, ref, watch } from 'vue'
+ import { invoke } from '@tauri-apps/api/core'
+-import { DEFAULT_CONFIG, STORAGE_KEY } from './aiProviders.js'
+-import { isApiKeyRequired } from './aiClient.js'
+ import {
+-  DEFAULT_JITTER_PERCENT, DEFAULT_RANDOM_INTERVAL_SEC, DEFAULT_VISION_INTERVAL_SEC, MAX_INTERVAL_SEC, MAX_JITTER_PERCENT, MIN_INTERVAL_SEC,
+-  PET_MASTER_KEY, PET_RANDOM_ENABLED_KEY, PET_RANDOM_INTERVAL_KEY, PET_RANDOM_JITTER_KEY, PET_VISION_ENABLED_KEY, PET_VISION_HISTORY_KEY, PET_VISION_INTERVAL_KEY,
+-  clearVisionHistory, loadJitterPercent, loadMasterEnabled, loadRandomEnabled, loadRandomIntervalSec, loadVisionHistory, notifyPetConfigChanged,
++  DEFAULT_JITTER_PERCENT, DEFAULT_RANDOM_INTERVAL_SEC, MAX_INTERVAL_SEC, MAX_JITTER_PERCENT, MIN_INTERVAL_SEC,
++  PET_MASTER_KEY, PET_RANDOM_ENABLED_KEY, PET_RANDOM_INTERVAL_KEY, PET_RANDOM_JITTER_KEY,
++  loadJitterPercent, loadMasterEnabled, loadRandomEnabled, loadRandomIntervalSec, notifyPetConfigChanged,
+ } from './petSpeechConfig.js'
+ 
+-// The speech of the desktop pet: the master switch, the random talk with its interval and its jitter, the toolbar shortcut, the history of what the pet saw (view, clear) and the defaults.
++// The speech of the desktop pet: the master switch, the random talk with its interval and its jitter, the toolbar shortcut and the defaults.
+ // What the old pet window (PetSettingsTool) offered, in one place for the sheet of 面板设置 › 桌宠; the keys and the notice to the pet are the same.
+ export const INTERVAL_PRESETS = Object.freeze([15, 30, 60, 120, 300])
+ export const JITTER_PRESETS = Object.freeze([0, 15, 30, 50])
+-export const VISION_INTERVAL_PRESETS = Object.freeze([30, 60, 120, 300, 600])
+ 
+-const hasUsableKey = (key) => typeof key === 'string' && Boolean(key.trim()) && !key.includes('****')
+ 
+ const persist = (key, value) => { try { localStorage.setItem(key, value) } catch (error) { console.warn(`[桌宠设置] 配置持久化失败 (${key}):`, error) } }
+ const clamp = (n, lo, hi) => { const v = Math.round(Number(n)); return Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : lo }
+@@ -24,26 +20,8 @@ export function usePetSpeech() {
+   const randomEnabled = ref(loadRandomEnabled())
+   const randomIntervalSec = ref(loadRandomIntervalSec())
+   const jitterPercent = ref(loadJitterPercent())
+-  const history = ref(loadVisionHistory())
+-  const historyOpen = ref(false)
+-  const shortcut = ref({ enabled: true, registered: false, pending: true, error: false })
++  const shortcut = ref({ enabled: false, registered: false, pending: true, error: false })
+   let quiet = false
+-  // the desktop observation needs a configured assistant (the server's configuration, or the one this window kept): without it the switch is off and says why
+-  const aiReady = ref(false)
+-  const serverAi = ref(null)
+-  async function refreshAi() {
+-    try {
+-      const proxy = await invoke('get_proxy_url_command')
+-      const response = await fetch(`${proxy}/api/ai/config`)
+-      if (!response.ok) throw new Error(String(response.status))
+-      serverAi.value = { ...DEFAULT_CONFIG, ...(await response.json()), apiKey: '' }
+-    } catch { serverAi.value = null }
+-    try {
+-      const saved = localStorage.getItem(STORAGE_KEY)
+-      const cfg = serverAi.value || (saved ? { ...DEFAULT_CONFIG, ...JSON.parse(saved) } : { ...DEFAULT_CONFIG })
+-      aiReady.value = !!(cfg.enabled && (hasUsableKey(cfg.apiKey) || cfg.apiKeyConfigured || !isApiKeyRequired(cfg)))
+-    } catch { aiReady.value = false }
+-  }
+ 
+   const write = (key, value) => { if (!quiet) { persist(key, value); notifyPetConfigChanged() } }
+   watch(masterEnabled, (v) => write(PET_MASTER_KEY, String(!!v)))
+@@ -51,16 +29,13 @@ export function usePetSpeech() {
+   watch(randomIntervalSec, (v) => { const c = clamp(v, MIN_INTERVAL_SEC, MAX_INTERVAL_SEC); if (c !== v) randomIntervalSec.value = c; else write(PET_RANDOM_INTERVAL_KEY, String(c)) })
+   watch(jitterPercent, (v) => { const c = clamp(v, 0, MAX_JITTER_PERCENT); if (c !== v) jitterPercent.value = c; else write(PET_RANDOM_JITTER_KEY, String(c)) })
+ 
+-  const toggleHistory = () => { if (!historyOpen.value) history.value = loadVisionHistory(); historyOpen.value = !historyOpen.value }
+-  const clearHistory = () => { clearVisionHistory(); history.value = [] }
+   const resetDefaults = () => {
+     quiet = true
+-    masterEnabled.value = true
++    masterEnabled.value = false
+     randomEnabled.value = true
+     randomIntervalSec.value = DEFAULT_RANDOM_INTERVAL_SEC
+     jitterPercent.value = DEFAULT_JITTER_PERCENT
+-    persist(PET_MASTER_KEY, 'true'); persist(PET_RANDOM_ENABLED_KEY, 'true'); persist(PET_RANDOM_INTERVAL_KEY, String(DEFAULT_RANDOM_INTERVAL_SEC)); persist(PET_RANDOM_JITTER_KEY, String(DEFAULT_JITTER_PERCENT))
+-    persist(PET_VISION_ENABLED_KEY, 'false'); persist(PET_VISION_INTERVAL_KEY, String(DEFAULT_VISION_INTERVAL_SEC * 1000))
++    persist(PET_MASTER_KEY, 'false'); persist(PET_RANDOM_ENABLED_KEY, 'true'); persist(PET_RANDOM_INTERVAL_KEY, String(DEFAULT_RANDOM_INTERVAL_SEC)); persist(PET_RANDOM_JITTER_KEY, String(DEFAULT_JITTER_PERCENT))
+     Promise.resolve().then(() => { quiet = false })
+     notifyPetConfigChanged()
+   }
+@@ -73,9 +48,7 @@ export function usePetSpeech() {
+     shortcut.value = { ...shortcut.value, pending: true, error: false }
+     try { const s = await invoke('set_toolbar_shortcut_enabled', { enabled }); shortcut.value = { enabled: !!s.enabled, registered: !!s.registered, pending: false, error: false } } catch { shortcut.value = { ...shortcut.value, pending: false, error: true } }
+   }
+-  const onStorage = (event) => { if (event.key === PET_VISION_HISTORY_KEY && historyOpen.value) history.value = loadVisionHistory() }
+-  onMounted(() => { void loadShortcut(); void refreshAi(); window.addEventListener('storage', onStorage) })
+-  onBeforeUnmount(() => window.removeEventListener('storage', onStorage))
+ 
+-  return { aiReady, refreshAi, masterEnabled, randomEnabled, randomIntervalSec, jitterPercent, history, historyOpen, shortcut, toggleHistory, clearHistory, resetDefaults, setShortcut }
++  onMounted(loadShortcut)
++  return { masterEnabled, randomEnabled, randomIntervalSec, jitterPercent, shortcut, resetDefaults, setShortcut }
+ }
 diff --git a/src/renderer/composables/useRouter.js b/src/renderer/composables/useRouter.js
-index 517e971..62231f2 100644
+index 517e971..680d127 100644
 --- a/src/renderer/composables/useRouter.js
 +++ b/src/renderer/composables/useRouter.js
-@@ -31,7 +31,6 @@ export const ROUTES = {
+@@ -10,7 +10,6 @@ export const ROUTES = {
+   VDD_SETTINGS: 'vdd-settings',
+   WELCOME: 'welcome',
+   WEB_STREAM: 'web-stream',
+-  AI_ASSISTANT: 'ai-assistant',
+   CONTROLLERS: 'controllers', // old name of GAMEPAD
+   HDR_ENHANCED: 'hdr-enhanced',
+   TOOLBOX: 'toolbox', // old name of DIAGNOSTICS
+@@ -31,7 +30,6 @@ export const ROUTES = {
    DEV_TESTS: 'dev-tests', // 测试工具 of the developers: the error dialog, a host that is away, the telemetry check
    DEV_HUB: 'dev-hub', // 开发者 of a narrow window: the pages as one list
    CAT_DEVELOPER: 'cat-developer',
@@ -2653,7 +3692,15 @@ index 517e971..62231f2 100644
    CAT_STREAM: 'cat-stream',
    CAT_INPUT: 'cat-input',
    CAT_AUDIO: 'cat-audio',
-@@ -132,7 +131,6 @@ export const PAGES = {
+@@ -116,7 +114,6 @@ export const PAGES = {
+   [ROUTES.DOCTOR]: { rail: 'system' },
+   [ROUTES.RESET]: { rail: 'system' },
+   [ROUTES.NETWORK_OVERVIEW]: { rail: 'system' },
+-  [ROUTES.AI_ASSISTANT]: { rail: 'assistant', list: false }, // 米塔 AI: the chat takes the whole width, its settings are behind the gear of the chat header
+   [ROUTES.WEB_TROUBLESHOOTING]: { rail: 'system' },
+   [ROUTES.RTSS]: { rail: 'system' },
+   [ROUTES.PANEL_SETTINGS]: { rail: 'settings', list: false },
+@@ -132,13 +129,12 @@ export const PAGES = {
    [ROUTES.DEV_TESTS]: { rail: 'developer' },
    [ROUTES.DEVELOPER]: { rail: 'developer' },
    [ROUTES.DEV_HUB]: { rail: 'developer', list: false },
@@ -2661,6 +3708,33 @@ index 517e971..62231f2 100644
    [ROUTES.STREAM_HUB]: { rail: 'stream', list: false }, // after the pages of its rail: the first page of 串流 stays 客户端
  }
  // 开发者 sits above 面板设置 and 帮助与关于, the bottom group, so the rail above it is the same with developer mode off (the shell leaves the item out then)
+ /** The pages of 个性化, in list order (the rail itself is not in RAILS: its button is in the foot of the rail). */
+ export const APPEARANCE_ROUTES = Object.freeze([ROUTES.CFG_APPEARANCE, ROUTES.CFG_FROST, ROUTES.CFG_OVERVIEW, ROUTES.CFG_TRAY])
+-export const RAILS = ['overview', 'stream', 'config', 'input', 'audio', 'display', 'system', 'assistant', 'developer', 'settings', 'help']
++export const RAILS = ['overview', 'stream', 'config', 'input', 'audio', 'display', 'system', 'developer', 'settings', 'help']
+ 
+ // the old component page is part of the component status page now
+ const ALIAS = { [ROUTES.CONTROLLERS]: ROUTES.GAMEPAD, [ROUTES.COMPONENTS]: ROUTES.COMPONENT_STATUS, [ROUTES.WEB_TROUBLESHOOTING]: ROUTES.DIAGNOSTICS, [ROUTES.WEB_DISPLAY_VIDEO]: ROUTES.WEB_DISPLAY_ADVANCED }
+diff --git a/src/renderer/composables/useSidebarState.js b/src/renderer/composables/useSidebarState.js
+index bfd714c..14e35c2 100644
+--- a/src/renderer/composables/useSidebarState.js
++++ b/src/renderer/composables/useSidebarState.js
+@@ -103,7 +103,6 @@ export function useSidebarState() {
+   const openVddSettings = () => router.navigate(ROUTES.VDD_SETTINGS)
+   const openWelcome = () => router.navigate(ROUTES.WELCOME)
+   const openWebStream = () => router.navigate(ROUTES.WEB_STREAM)
+-  const openAiAssistant = () => router.navigate(ROUTES.AI_ASSISTANT)
+   const openControllers = () => router.navigate(ROUTES.GAMEPAD)
+   // RTX HDR 的定向入口也进入公共 HDR 管理页；具体实现由页面内的组件卡片负责。
+   const openRtxHdr = () => router.navigate(ROUTES.HDR_ENHANCED)
+@@ -313,7 +312,6 @@ export function useSidebarState() {
+     openVddSettings,
+     openWelcome,
+     openWebStream,
+-    openAiAssistant,
+     openControllers,
+     openRtxHdr,
+     skipVersion,
 diff --git a/src/renderer/composables/useTools.js b/src/renderer/composables/useTools.js
 index b387ad1..a0b7f9b 100644
 --- a/src/renderer/composables/useTools.js
@@ -2773,6 +3847,14 @@ index 939156c..ad59e06 100644
    }
    const clearCdk = async () => {
      busy.value = true
+diff --git a/src/renderer/config/brand.js b/src/renderer/config/brand.js
+index fc214da..a31cbfe 100644
+--- a/src/renderer/config/brand.js
++++ b/src/renderer/config/brand.js
+@@ -1,2 +1,2 @@
+ // The product's name, passed to the components of foundation-ui that show it (they carry no default of their own).
+-export const PRODUCT_NAME = 'Foundation Sunshine'
++export const PRODUCT_NAME = 'EternalReSunshine'
 diff --git a/src/renderer/config/sponsors.test.js b/src/renderer/config/sponsors.test.js
 index cb0ef74..cd5efe5 100644
 --- a/src/renderer/config/sponsors.test.js
@@ -2800,6 +3882,570 @@ index cb0ef74..cd5efe5 100644
    const menu = readFileSync(new URL('../../../src-tauri/src/tray/menu.rs', import.meta.url), 'utf8')
    for (const id of [...SUPPORT_ROW.chips, ...SUPPORT_ROW.sponsors]) assert.ok(menu.includes(`"${id}"`), `the native menu carries ${id}`)
  })
+diff --git a/src/renderer/desktop/bigScreenWindow.test.js b/src/renderer/desktop/bigScreenWindow.test.js
+index 051c30b..9d2d3e3 100644
+--- a/src/renderer/desktop/bigScreenWindow.test.js
++++ b/src/renderer/desktop/bigScreenWindow.test.js
+@@ -35,12 +35,12 @@ test('unpair posts JSON and goes by the boolean status Sunshine returns', () =>
+   assert.ok(!unpair.includes("'ok'"))
+ })
+ 
+-test('the pet switch no longer lives in the big screen (a row opens the panel); in the panel the switch stays off until consent is given', () => {
++test('the pet settings keep local speech without screen observation', () => {
+   assert.ok(!existsSync(join(root, 'components/settings/SettingsPetCard.vue')))
+   assert.ok(read('panelLinks.js').includes("pet: { page: 'pet'"))
+   const panel = readFileSync(join(root, '../components/m3e/PanelOptions.vue'), 'utf8')
+-  assert.ok(panel.includes('const togglePet = (on) => { if (!on) stopObserving(); else consent.value = true }'), 'switching on asks first')
+-  assert.ok(panel.includes('const acceptPet = () => { consent.value = false; startObserving() }'), 'only a yes starts it')
++  assert.match(panel, /petMaster/)
++  assert.doesNotMatch(panel, /startObserving|deskObserve|visionHistory/)
+ })
+ 
+ test('nothing in the Chinese texts is left in English, except names (codec, driver, controller, key names)', () => {
+diff --git a/src/renderer/desktop/composables/useDesktopSettings.js b/src/renderer/desktop/composables/useDesktopSettings.js
+index 39f5959..8942547 100644
+--- a/src/renderer/desktop/composables/useDesktopSettings.js
++++ b/src/renderer/desktop/composables/useDesktopSettings.js
+@@ -13,7 +13,7 @@ export const defaultDesktopSettings = {
+   updateNotify: true,
+   devMode: false,
+   logLevel: 'info',
+-  textContextEnabled: true,
++  textContextEnabled: false,
+   clipboardFilesEnabled: true,
+   clipboardSyncEnabled: true,
+   // a change of the monitor's scale gives the window its size in DIPs back (src-tauri windows/lifecycle/display.rs); no switch on a page yet: set in the settings file
+diff --git a/src/renderer/desktop/i18n/bg.js b/src/renderer/desktop/i18n/bg.js
+index 1582b32..975b0b1 100644
+--- a/src/renderer/desktop/i18n/bg.js
++++ b/src/renderer/desktop/i18n/bg.js
+@@ -780,7 +780,7 @@ export const bg = {
+     osdControl: "OSD Наслагване",
+     toggleOverlay: "Показване/Скриване",
+     osdText: "OSD Текст",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Поддържа RTSS тагове: <C=FF0000>червен, <S=24>голям, <B>удебелен",
+     applyOsd: "Изпрати до OSD",
+     clearOsd: "Изчистване",
+@@ -1323,7 +1323,7 @@ export const bg = {
+       size: "Размер на шрифта",
+       defaultSize: "По подразбиране",
+       text: "OSD текст",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS таговете работят: <C=FF0000> червено, <S=24> голямо, <B> удебелено",
+       send: "Изпрати до OSD",
+       clear: "Изчистване",
+diff --git a/src/renderer/desktop/i18n/cs.js b/src/renderer/desktop/i18n/cs.js
+index b30e189..c51649f 100644
+--- a/src/renderer/desktop/i18n/cs.js
++++ b/src/renderer/desktop/i18n/cs.js
+@@ -780,7 +780,7 @@ export const cs = {
+     osdControl: "OSD Překrytí",
+     toggleOverlay: "Zobrazit/Skrýt",
+     osdText: "Text OSD",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Podporuje značky RTSS: <C=FF0000>červené, <S=24>velké, <B>tučné",
+     applyOsd: "Odeslat na OSD",
+     clearOsd: "Vymazat",
+@@ -1323,7 +1323,7 @@ export const cs = {
+       size: "Velikost písma",
+       defaultSize: "Výchozí",
+       text: "Text OSD",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS značek funguje: <C=FF0000> červené, <S=24> velké, <B> tučné",
+       send: "Odeslat na OSD",
+       clear: "Vymazat",
+diff --git a/src/renderer/desktop/i18n/de.js b/src/renderer/desktop/i18n/de.js
+index 1508904..501f090 100644
+--- a/src/renderer/desktop/i18n/de.js
++++ b/src/renderer/desktop/i18n/de.js
+@@ -780,7 +780,7 @@ export const de = {
+     osdControl: "OSD Überlagerung",
+     toggleOverlay: "Ein-/Ausblenden",
+     osdText: "OSD-Text",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbit/s",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbit/s",
+     osdHint: "Unterstützt RTSS-Tags: <C=FF0000>rot, <S=24>groß, <B>fett",
+     applyOsd: "Senden an OSD",
+     clearOsd: "Klar",
+@@ -1323,7 +1323,7 @@ export const de = {
+       size: "Schriftgröße",
+       defaultSize: "Standard",
+       text: "OSD Text",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbit/s",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbit/s",
+       hint: "RTSS Tags funktionieren: <C=FF0000> rot, <S=24> groß, <B> fett",
+       send: "Senden an OSD",
+       clear: "Klar",
+diff --git a/src/renderer/desktop/i18n/en.js b/src/renderer/desktop/i18n/en.js
+index fc58c18..0a883a7 100644
+--- a/src/renderer/desktop/i18n/en.js
++++ b/src/renderer/desktop/i18n/en.js
+@@ -795,7 +795,7 @@ Output only one short sentence, no explanation. Reply in English.`,
+     osdControl: 'OSD Overlay',
+     toggleOverlay: 'Show/Hide',
+     osdText: 'OSD Text',
+-    osdPlaceholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps',
++    osdPlaceholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps',
+     osdHint: 'Supports RTSS tags: <C=FF0000>red, <S=24>large, <B>bold',
+     applyOsd: 'Send to OSD',
+     clearOsd: 'Clear',
+@@ -1224,7 +1224,7 @@ Output only one short sentence, no explanation. Reply in English.`,
+       fps: 'Frame-rate limit', limiter: 'Frame-rate limiter', limit: 'Frame-rate cap', unlimited: 'No limit', presets: 'Common frame rates', applyFps: 'Apply limit', removeFps: 'Remove limit',
+       fpsApplied: 'Frame-rate cap set to {fps} FPS', fpsRemoved: 'Frame-rate limit removed', limiterOn: 'Frame-rate limiter on', limiterOff: 'Frame-rate limiter off',
+       osd: 'OSD text', bold: 'Bold', italic: 'Italic', color: 'Text colour', insertColor: 'Insert colour tag', colorTag: 'Colour tag <C=>', sizeTag: 'Size tag <S=>', newline: 'New line', size: 'Font size', defaultSize: 'Default',
+-      text: 'OSD text', placeholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps', hint: 'RTSS tags work: <C=FF0000> red, <S=24> large, <B> bold',
++      text: 'OSD text', placeholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps', hint: 'RTSS tags work: <C=FF0000> red, <S=24> large, <B> bold',
+       send: 'Send to OSD', clear: 'Clear', sent: 'OSD text updated', cleared: 'OSD cleared', toggleOverlay: 'Show/hide overlay', overlayShown: 'Overlay shown', overlayHidden: 'Overlay hidden',
+       settings: 'OSD settings', osdOn: 'OSD', ownStats: 'Show frame-rate statistics', zoom: 'Zoom', posX: 'Position X', posY: 'Position Y', coord: 'Coordinate space', coordFramebuffer: 'Framebuffer', coordScreen: 'Screen', propApplied: 'OSD setting updated',
+       monitor: 'Stream monitoring', monitorOn: 'Live monitoring', header: 'Header', interval: 'Update interval', titleColor: 'Header colour', labelColor: 'Label colour', valueColor: 'Value colour', preview: 'OSD preview', started: 'Live monitoring started', stopped: 'Live monitoring stopped',
+diff --git a/src/renderer/desktop/i18n/en_GB.js b/src/renderer/desktop/i18n/en_GB.js
+index 0c06f76..26b15be 100644
+--- a/src/renderer/desktop/i18n/en_GB.js
++++ b/src/renderer/desktop/i18n/en_GB.js
+@@ -781,7 +781,7 @@ export const en_GB = {
+     "osdControl": "OSD Overlay",
+     "toggleOverlay": "Show/Hide",
+     "osdText": "OSD Text",
+-    "osdPlaceholder": "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    "osdPlaceholder": "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     "osdHint": "Supports RTSS tags: <C=FF0000>red, <S=24>large, <B>bold",
+     "applyOsd": "Send to OSD",
+     "clearOsd": "Clear",
+@@ -1324,7 +1324,7 @@ export const en_GB = {
+       "size": "Font size",
+       "defaultSize": "Default",
+       "text": "OSD text",
+-      "placeholder": "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      "placeholder": "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       "hint": "RTSS tags work: <C=FF0000> red, <S=24> large, <B> bold",
+       "send": "Send to OSD",
+       "clear": "Clear",
+diff --git a/src/renderer/desktop/i18n/en_US.js b/src/renderer/desktop/i18n/en_US.js
+index fbfd820..448efdf 100644
+--- a/src/renderer/desktop/i18n/en_US.js
++++ b/src/renderer/desktop/i18n/en_US.js
+@@ -781,7 +781,7 @@ export const en_US = {
+     "osdControl": "OSD Overlay",
+     "toggleOverlay": "Show/Hide",
+     "osdText": "OSD Text",
+-    "osdPlaceholder": "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    "osdPlaceholder": "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     "osdHint": "Supports RTSS tags: <C=FF0000>red, <S=24>large, <B>bold",
+     "applyOsd": "Send to OSD",
+     "clearOsd": "Clear",
+@@ -1324,7 +1324,7 @@ export const en_US = {
+       "size": "Font size",
+       "defaultSize": "Default",
+       "text": "OSD text",
+-      "placeholder": "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      "placeholder": "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       "hint": "RTSS tags work: <C=FF0000> red, <S=24> large, <B> bold",
+       "send": "Send to OSD",
+       "clear": "Clear",
+diff --git a/src/renderer/desktop/i18n/es.js b/src/renderer/desktop/i18n/es.js
+index 651e1bc..c5e502e 100644
+--- a/src/renderer/desktop/i18n/es.js
++++ b/src/renderer/desktop/i18n/es.js
+@@ -306,8 +306,8 @@ export const es = {
+       debug: "Depurar (Todos)"
+     },
+     pet: "Mascota de escritorio",
+-    petOn: "Activado",
+-    petOff: "Desactivado",
++    petOn: "Activada",
++    petOff: "Desactivada",
+     deskObserve: "Observación de escritorio",
+     deskObserveDesc: "Mita periódicamente echará un vistazo a su escritorio y hará comentarios (requiere AI habilitado con un modelo con capacidad de visión como GPT-4o)",
+     observeInterval: "Intervalo de observación (segundos)",
+@@ -667,20 +667,20 @@ export const es = {
+     title: "Moonlight Guía de atajos de transmisión"
+   },
+   petTool: {
+-    title: "Configuración de mascotas",
++    title: "Ajustes de la mascota",
+     language: "Idioma",
+     languageDesc: "Cambiar idioma del panel de configuración",
+     tabs: {
+-      speech: "discurso",
++      speech: "Conversación",
+       animation: "Animación",
+       shortcuts: "Atajos"
+     },
+     animationMore: "Más opciones de animación próximamente...",
+-    toolbarShortcut: "Habilitar acceso directo a mascotas en el escritorio",
+-    toolbarShortcutDesc: "Ctrl + Shift + Alt + T muestra u oculta la barra de herramientas para mascotas del escritorio. Cuando está deshabilitado, Sunshine GUI deja de registrar el acceso directo y otras aplicaciones pueden usarlo cuando lo permita el sistema operativo.",
++    toolbarShortcut: "Activar el atajo de la mascota",
++    toolbarShortcutDesc: "Ctrl + Mayús + Alt + T muestra u oculta la mascota del escritorio.",
+     toolbarShortcutUnavailable: "Es posible que otra aplicación ya esté utilizando este acceso directo y actualmente no está disponible. Abra esta página nuevamente después de que la otra aplicación la libere para volver a intentar el registro.",
+     toolbarShortcutStateError: "No se pudo actualizar el estado del acceso directo. Por favor inténtalo de nuevo.",
+-    master: "Discurso de mascota (Maestro)",
++    master: "Activar las frases de la mascota",
+     masterDesc: "Cuando está apagado, la mascota permanece en silencio y las opciones siguientes no tienen ningún efecto.",
+     random: "Charla aleatoria",
+     randomDesc: "Frases preestablecidas",
+@@ -780,7 +780,7 @@ export const es = {
+     osdControl: "OSD Superposición",
+     toggleOverlay: "Mostrar/Ocultar",
+     osdText: "OSD Texto",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Admite etiquetas RTSS: <C=FF0000>roja, <S=24>grande, <B>negrita",
+     applyOsd: "Enviar a OSD",
+     clearOsd: "Borrar",
+@@ -836,7 +836,7 @@ export const es = {
+     hostPerformance: "Rendimiento del anfitrión",
+     shortcutGuide: "Guía de atajos",
+     rtssControl: "RTSSControlar",
+-    petSettings: "Configuración de mascotas…",
++    petSettings: "Ajustes de la mascota…",
+     close: "Ocultar mascota",
+     captions: {
+       main: "panel",
+@@ -844,7 +844,7 @@ export const es = {
+       dpi: "DPI",
+       bitrate: "Tasa de bits",
+       shortcuts: "Atajos",
+-      "pet-settings": "Configuración de mascotas",
++      "pet-settings": "Ajustes de la mascota",
+       close: "Ocultar mascota"
+     }
+   },
+@@ -1323,7 +1323,7 @@ export const es = {
+       size: "Tamaño de fuente",
+       defaultSize: "Predeterminado",
+       text: "OSD texto",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS etiquetas funcionan: <C=FF0000> rojo, <S=24> grande, <B> negrita",
+       send: "Enviar a OSD",
+       clear: "Borrar",
+diff --git a/src/renderer/desktop/i18n/fr.js b/src/renderer/desktop/i18n/fr.js
+index 3a16346..95554ff 100644
+--- a/src/renderer/desktop/i18n/fr.js
++++ b/src/renderer/desktop/i18n/fr.js
+@@ -780,7 +780,7 @@ export const fr = {
+     osdControl: "OSD Superposition",
+     toggleOverlay: "Afficher/Masquer",
+     osdText: "OSD Texte",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Prend en charge les balises RTSS : <C=FF0000>red, <S=24>large, <B>bold",
+     applyOsd: "Envoyer à OSD",
+     clearOsd: "Effacer",
+@@ -1323,7 +1323,7 @@ export const fr = {
+       size: "Taille de la police",
+       defaultSize: "Par défaut",
+       text: "OSD texte",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS les balises fonctionnent : <C=FF0000> rouge, <S=24> grand, <B> gras",
+       send: "Envoyer à OSD",
+       clear: "Effacer",
+diff --git a/src/renderer/desktop/i18n/it.js b/src/renderer/desktop/i18n/it.js
+index 2fe903d..9f48597 100644
+--- a/src/renderer/desktop/i18n/it.js
++++ b/src/renderer/desktop/i18n/it.js
+@@ -780,7 +780,7 @@ export const it = {
+     osdControl: "OSD Sovrapposizione",
+     toggleOverlay: "Mostra/Nascondi",
+     osdText: "OSD Testo",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Supporta i tag RTSS: <C=FF0000>red, <S=24>large, <B>bold",
+     applyOsd: "Invia a OSD",
+     clearOsd: "Chiaro",
+@@ -1323,7 +1323,7 @@ export const it = {
+       size: "Dimensione del carattere",
+       defaultSize: "Predefinito",
+       text: "OSD testo",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "I tag RTSS funzionano: <C=FF0000> rosso, <S=24> grande, <B> grassetto",
+       send: "Invia a OSD",
+       clear: "Chiaro",
+diff --git a/src/renderer/desktop/i18n/ja.js b/src/renderer/desktop/i18n/ja.js
+index 894078d..81a2472 100644
+--- a/src/renderer/desktop/i18n/ja.js
++++ b/src/renderer/desktop/i18n/ja.js
+@@ -780,7 +780,7 @@ export const ja = {
+     osdControl: "OSD オーバーレイ",
+     toggleOverlay: "表示/非表示",
+     osdText: "OSD テキスト",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "RTSS タグをサポート: <C=FF0000>赤、<S=24>大、<B>太字",
+     applyOsd: "OSD に送信",
+     clearOsd: "クリア",
+@@ -1324,7 +1324,7 @@ export const ja = {
+       size: "フォントサイズ",
+       defaultSize: "デフォルト",
+       text: "OSD テキスト",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS タグは機能します: <C=FF0000> 赤、<S=24> 大、<B> 太字",
+       send: "OSD に送信",
+       clear: "クリア",
+diff --git a/src/renderer/desktop/i18n/ko.js b/src/renderer/desktop/i18n/ko.js
+index 385701d..7ef3776 100644
+--- a/src/renderer/desktop/i18n/ko.js
++++ b/src/renderer/desktop/i18n/ko.js
+@@ -780,7 +780,7 @@ export const ko = {
+     osdControl: "OSD 오버레이",
+     toggleOverlay: "표시/숨기기",
+     osdText: "OSD 텍스트",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "RTSS 태그 지원: <C=FF0000>red, <S=24>large, <B>bold",
+     applyOsd: "OSD로 보내기",
+     clearOsd: "지우기",
+@@ -1323,7 +1323,7 @@ export const ko = {
+       size: "글꼴 크기",
+       defaultSize: "기본값",
+       text: "OSD 텍스트",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS 태그 작동: <C=FF0000> 빨간색, <S=24> 크게, <B> 굵은 글씨",
+       send: "OSD로 보내기",
+       clear: "지우기",
+diff --git a/src/renderer/desktop/i18n/pl.js b/src/renderer/desktop/i18n/pl.js
+index 95dca6e..e664338 100644
+--- a/src/renderer/desktop/i18n/pl.js
++++ b/src/renderer/desktop/i18n/pl.js
+@@ -780,7 +780,7 @@ export const pl = {
+     osdControl: "OSD Nakładka",
+     toggleOverlay: "Pokaż/Ukryj",
+     osdText: "OSD Tekst",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Obsługuje tagi RTSS: <C=FF0000>czerwony, <S=24>duży, <B>pogrubiony",
+     applyOsd: "Wyślij do OSD",
+     clearOsd: "Wyczyść",
+@@ -1323,7 +1323,7 @@ export const pl = {
+       size: "Rozmiar czcionki",
+       defaultSize: "Domyślne",
+       text: "OSD tekst",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS tagi działają: <C=FF0000> czerwony, <S=24> duży, <B> pogrubiony",
+       send: "Wyślij do OSD",
+       clear: "Wyczyść",
+diff --git a/src/renderer/desktop/i18n/pt.js b/src/renderer/desktop/i18n/pt.js
+index 63b81e7..2915437 100644
+--- a/src/renderer/desktop/i18n/pt.js
++++ b/src/renderer/desktop/i18n/pt.js
+@@ -780,7 +780,7 @@ export const pt = {
+     osdControl: "OSD Sobreposição",
+     toggleOverlay: "Mostrar/Ocultar",
+     osdText: "OSD Texto",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Suporta tags RTSS: <C=FF0000>red, <S=24>large, <B>bold",
+     applyOsd: "Enviar para OSD",
+     clearOsd: "Limpar",
+@@ -1323,7 +1323,7 @@ export const pt = {
+       size: "Tamanho da fonte",
+       defaultSize: "Padrão",
+       text: "OSD texto",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS tags funcionam: <C=FF0000> vermelho, <S=24> grande, <B> negrito",
+       send: "Enviar para OSD",
+       clear: "Limpar",
+diff --git a/src/renderer/desktop/i18n/pt_BR.js b/src/renderer/desktop/i18n/pt_BR.js
+index 57375ec..c878a1e 100644
+--- a/src/renderer/desktop/i18n/pt_BR.js
++++ b/src/renderer/desktop/i18n/pt_BR.js
+@@ -780,7 +780,7 @@ export const pt_BR = {
+     osdControl: "OSD Sobreposição",
+     toggleOverlay: "Mostrar/Ocultar",
+     osdText: "OSD Texto",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Suporta tags RTSS: <C=FF0000>red, <S=24>large, <B>bold",
+     applyOsd: "Enviar para OSD",
+     clearOsd: "Limpar",
+@@ -1323,7 +1323,7 @@ export const pt_BR = {
+       size: "Tamanho da fonte",
+       defaultSize: "Padrão",
+       text: "OSD texto",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS tags funcionam: <C=FF0000> vermelho, <S=24> grande, <B> negrito",
+       send: "Enviar para OSD",
+       clear: "Limpar",
+diff --git a/src/renderer/desktop/i18n/ru.js b/src/renderer/desktop/i18n/ru.js
+index e5321b4..360d953 100644
+--- a/src/renderer/desktop/i18n/ru.js
++++ b/src/renderer/desktop/i18n/ru.js
+@@ -780,7 +780,7 @@ export const ru = {
+     osdControl: "OSD Наложение",
+     toggleOverlay: "Показать/Скрыть",
+     osdText: "OSD Текст",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Мбит/с",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Мбит/с",
+     osdHint: "Поддерживает теги RTSS: <C=FF0000>красный, <S=24>большой, <B>жирный.",
+     applyOsd: "Отправить на OSD",
+     clearOsd: "Очистить",
+@@ -1323,7 +1323,7 @@ export const ru = {
+       size: "Размер шрифта",
+       defaultSize: "По умолчанию",
+       text: "OSD текст",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Мбит/с",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Мбит/с",
+       hint: "Теги RTSS работают: <C=FF0000> красный, <S=24> большой, <B> жирный.",
+       send: "Отправить на OSD",
+       clear: "Очистить",
+diff --git a/src/renderer/desktop/i18n/sv.js b/src/renderer/desktop/i18n/sv.js
+index 5d17646..084e22a 100644
+--- a/src/renderer/desktop/i18n/sv.js
++++ b/src/renderer/desktop/i18n/sv.js
+@@ -780,7 +780,7 @@ export const sv = {
+     osdControl: "OSD Överlägg",
+     toggleOverlay: "Visa/Göm",
+     osdText: "OSD-text",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+     osdHint: "Stöder RTSS-taggar: <C=FF0000>röd, <S=24>stor, <B>fet",
+     applyOsd: "Skicka till OSD",
+     clearOsd: "Rensa",
+@@ -1323,7 +1323,7 @@ export const sv = {
+       size: "Teckenstorlek",
+       defaultSize: "Standard",
+       text: "OSD-text",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mbps",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mbps",
+       hint: "RTSS taggar fungerar: <C=FF0000> röd, <S=24> stor, <B> fetstil",
+       send: "Skicka till OSD",
+       clear: "Rensa",
+diff --git a/src/renderer/desktop/i18n/tr.js b/src/renderer/desktop/i18n/tr.js
+index 353042f..3b368e5 100644
+--- a/src/renderer/desktop/i18n/tr.js
++++ b/src/renderer/desktop/i18n/tr.js
+@@ -780,7 +780,7 @@ export const tr = {
+     osdControl: "OSD Yer paylaşımı",
+     toggleOverlay: "Göster/Gizle",
+     osdText: "OSD Metin",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Mb/sn",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Mb/sn",
+     osdHint: "RTSS etiketlerini destekler: <C=FF0000>kırmızı, <S=24>large, <B>kalın",
+     applyOsd: "OSD'a gönder",
+     clearOsd: "Temizle",
+@@ -1323,7 +1323,7 @@ export const tr = {
+       size: "Yazı tipi boyutu",
+       defaultSize: "Varsayılan",
+       text: "OSD metin",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Mb/sn",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Mb/sn",
+       hint: "RTSS etiketleri çalışır: <C=FF0000> kırmızı, <S=24> büyük, <B> kalın",
+       send: "OSD'a gönder",
+       clear: "Temizle",
+diff --git a/src/renderer/desktop/i18n/uk.js b/src/renderer/desktop/i18n/uk.js
+index 21c9801..1f83a9f 100644
+--- a/src/renderer/desktop/i18n/uk.js
++++ b/src/renderer/desktop/i18n/uk.js
+@@ -780,7 +780,7 @@ export const uk = {
+     osdControl: "OSD Накладання",
+     toggleOverlay: "Показати/Приховати",
+     osdText: "OSD Текст",
+-    osdPlaceholder: "☀ Foundation Sunshine\n1080p60 | 20 Мбіт/с",
++    osdPlaceholder: "☀ EternalReSunshine\n1080p60 | 20 Мбіт/с",
+     osdHint: "Підтримує RTSS теги: <C=FF0000>червоний, <S=24>великий, <B>жирний",
+     applyOsd: "Надіслати на OSD",
+     clearOsd: "Очистити",
+@@ -1323,7 +1323,7 @@ export const uk = {
+       size: "Розмір шрифту",
+       defaultSize: "За замовчуванням",
+       text: "OSD текст",
+-      placeholder: "☀ Foundation Sunshine\n1080p60 | 20 Мбіт/с",
++      placeholder: "☀ EternalReSunshine\n1080p60 | 20 Мбіт/с",
+       hint: "RTSS теги працюють: <C=FF0000> червоний, <S=24> великий, <B> жирний",
+       send: "Надіслати на OSD",
+       clear: "Очистити",
+diff --git a/src/renderer/desktop/i18n/zh.js b/src/renderer/desktop/i18n/zh.js
+index 6a3bfc2..f790233 100644
+--- a/src/renderer/desktop/i18n/zh.js
++++ b/src/renderer/desktop/i18n/zh.js
+@@ -795,7 +795,7 @@ export const zh = {
+     osdControl: 'OSD 叠加层',
+     toggleOverlay: '显示/隐藏',
+     osdText: 'OSD 文本',
+-    osdPlaceholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps',
++    osdPlaceholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps',
+     osdHint: '支持 RTSS 格式标签：<C=FF0000>红色、<S=24>大号、<B>加粗',
+     applyOsd: '发送到 OSD',
+     clearOsd: '清除',
+@@ -1224,7 +1224,7 @@ export const zh = {
+       fps: '帧率限制', limiter: '帧率限制器', limit: '帧率上限', unlimited: '不限制', presets: '常用帧率', applyFps: '应用帧率限制', removeFps: '取消限制',
+       fpsApplied: '帧率上限已设为 {fps} FPS', fpsRemoved: '已取消帧率限制', limiterOn: '帧率限制器已启用', limiterOff: '帧率限制器已停用',
+       osd: 'OSD 文本', bold: '加粗', italic: '斜体', color: '文字颜色', insertColor: '插入颜色标签', colorTag: '颜色标签 <C=>', sizeTag: '字号标签 <S=>', newline: '换行', size: '字号', defaultSize: '默认',
+-      text: 'OSD 文本', placeholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps', hint: '支持 RTSS 格式标签：<C=FF0000>红色、<S=24>大号、<B>加粗',
++      text: 'OSD 文本', placeholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps', hint: '支持 RTSS 格式标签：<C=FF0000>红色、<S=24>大号、<B>加粗',
+       send: '发送到 OSD', clear: '清除', sent: 'OSD 文本已更新', cleared: 'OSD 已清除', toggleOverlay: '显示/隐藏叠加层', overlayShown: '叠加层已显示', overlayHidden: '叠加层已隐藏',
+       settings: 'OSD 设置', osdOn: 'OSD 开关', ownStats: '显示帧率统计', zoom: '缩放', posX: '位置 X', posY: '位置 Y', coord: '坐标空间', coordFramebuffer: '帧缓冲', coordScreen: '屏幕空间', propApplied: 'OSD 设置已更新',
+       monitor: '串流监控', monitorOn: '实时监控', header: '标题', interval: '刷新间隔', titleColor: '标题色', labelColor: '标签色', valueColor: '数值色', preview: 'OSD 预览', started: '实时监控已启动', stopped: '实时监控已停止',
+diff --git a/src/renderer/desktop/i18n/zh_TW.js b/src/renderer/desktop/i18n/zh_TW.js
+index 813cbc6..828b24b 100644
+--- a/src/renderer/desktop/i18n/zh_TW.js
++++ b/src/renderer/desktop/i18n/zh_TW.js
+@@ -792,7 +792,7 @@ export const zh_TW = {
+     osdControl: 'OSD 疊加層',
+     toggleOverlay: '顯示/隱藏',
+     osdText: 'OSD 文本',
+-    osdPlaceholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps',
++    osdPlaceholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps',
+     osdHint: '支援 RTSS 格式標籤：<C=FF0000>紅色、<S=24>大號、<B>加粗',
+     applyOsd: '傳送到 OSD',
+     clearOsd: '清除',
+@@ -1219,7 +1219,7 @@ export const zh_TW = {
+       fps: '幀率限制', limiter: '幀率限制器', limit: '幀率上限', unlimited: '不限制', presets: '常用幀率', applyFps: '應用幀率限制', removeFps: '取消限制',
+       fpsApplied: '幀率上限已設為 {fps} FPS', fpsRemoved: '已取消幀率限制', limiterOn: '幀率限制器已啟用', limiterOff: '幀率限制器已停用',
+       osd: 'OSD 文本', bold: '加粗', italic: '斜體', color: '文字顏色', insertColor: '插入顏色標籤', colorTag: '顏色標籤 <C=>', sizeTag: '字號標籤 <S=>', newline: '換行', size: '字號', defaultSize: '預設',
+-      text: 'OSD 文本', placeholder: '☀ Foundation Sunshine\n1080p60 | 20 Mbps', hint: '支援 RTSS 格式標籤：<C=FF0000>紅色、<S=24>大號、<B>加粗',
++      text: 'OSD 文本', placeholder: '☀ EternalReSunshine\n1080p60 | 20 Mbps', hint: '支援 RTSS 格式標籤：<C=FF0000>紅色、<S=24>大號、<B>加粗',
+       send: '傳送到 OSD', clear: '清除', sent: 'OSD 文本已更新', cleared: 'OSD 已清除', toggleOverlay: '顯示/隱藏疊加層', overlayShown: '疊加層已顯示', overlayHidden: '疊加層已隱藏',
+       settings: 'OSD 設定', osdOn: 'OSD 開關', ownStats: '顯示幀率統計', zoom: '縮放', posX: '位置 X', posY: '位置 Y', coord: '座標空間', coordFramebuffer: '幀緩衝', coordScreen: '螢幕空間', propApplied: 'OSD 設定已更新',
+       monitor: '串流監控', monitorOn: '即時監控', header: '標題', interval: '重新整理間隔', titleColor: '標題色', labelColor: '標籤色', valueColor: '數值色', preview: 'OSD 預覽', started: '即時監控已啟動', stopped: '即時監控已停止',
+diff --git a/src/renderer/desktop/panelLinks.test.js b/src/renderer/desktop/panelLinks.test.js
+index 38716fd..f2aa98d 100644
+--- a/src/renderer/desktop/panelLinks.test.js
++++ b/src/renderer/desktop/panelLinks.test.js
+@@ -31,13 +31,13 @@ test('every row of the big screen opens a page that exists, and has its texts in
+   assert.equal(zh.panel.open, '在 Panel 中打开')
+ })
+ 
+-test('the panel takes the parts it is asked for: tool paths, file sharing, advanced', () => {
++test('the panel takes the parts it is asked for: tool paths, file sharing, pet', () => {
+   const options = read('../components/m3e/PanelOptions.vue')
+   for (const part of ['helpers', 'pet']) assert.ok(options.includes(`usePanelPart('${part}'`), part)
++  assert.doesNotMatch(read('./views/SettingsView.vue'), /'advanced'/)
++  assert.doesNotMatch(read('../components/SyncSettingsPage.vue'), /textContextEnabled/)
+   const syncPage = read('../components/SyncSettingsPage.vue')
+   assert.ok(syncPage.includes("usePanelPart('sharing'"))
+-  assert.ok(syncPage.includes("part === 'advanced'"))
+-  assert.ok(syncPage.includes('advancedOpen.value = true'))
+ })
+ 
+ test('a press on a row asks the host, and a refusal is said in a snackbar', () => {
+diff --git a/src/renderer/desktop/views/SettingsView.vue b/src/renderer/desktop/views/SettingsView.vue
+index 8c84959..cba15ce 100644
+--- a/src/renderer/desktop/views/SettingsView.vue
++++ b/src/renderer/desktop/views/SettingsView.vue
+@@ -30,8 +30,8 @@
+       @check-update="checkUpdate"
+     />
+ 
+-    <!-- what a sofa does not need often: tool paths, file sharing, the pet, the advanced switches -->
+-    <PanelLinkSection :links="['toolPaths', 'fileSharing', 'pet', 'advanced']" />
++    <!-- what a sofa does not need often: tool paths, file sharing, the pet -->
++    <PanelLinkSection :links="['toolPaths', 'fileSharing', 'pet']" />
+ 
+     <DeskDock>
+       <SettingsNotice :notice="statusNotice" />
 diff --git a/src/renderer/home/index.vue b/src/renderer/home/index.vue
 index c19a769..b24f85d 100644
 --- a/src/renderer/home/index.vue
@@ -3120,11 +4766,368 @@ index c19a769..b24f85d 100644
  
      <!-- 文档链接 -->
      <section id="docs" class="docs">
+diff --git a/src/renderer/installer/index.html b/src/renderer/installer/index.html
+index 1bf190e..5ee093a 100644
+--- a/src/renderer/installer/index.html
++++ b/src/renderer/installer/index.html
+@@ -4,7 +4,7 @@
+     <meta charset="UTF-8">
+     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+     <meta name="color-scheme" content="light dark">
+-    <title>Foundation Sunshine</title>
++    <title>EternalReSunshine</title>
+     <style>
+         /* a transparent window: the page draws the rounded surface and its shadow (MInstaller windowed); nothing is painted before it, so no white frame */
+         html, body { width: 100vw; height: 100vh; margin: 0; overflow: hidden; overscroll-behavior: none; background: transparent; user-select: none; -webkit-user-select: none; cursor: default; }
+diff --git a/src/renderer/tool-window/tools/PetSettingsTool.vue b/src/renderer/tool-window/tools/PetSettingsTool.vue
+index f98c07e..d16b3cd 100644
+--- a/src/renderer/tool-window/tools/PetSettingsTool.vue
++++ b/src/renderer/tool-window/tools/PetSettingsTool.vue
+@@ -38,36 +38,6 @@
+           </MGroup>
+         </MSection>
+ 
+-        <MSection>
+-          <MBanner v-if="masterEnabled && !aiConfigReady" tone="warn" icon="key">{{ t.petTool.aiKeyMissing }}. {{ t.petTool.aiKeyMissingDesc }}</MBanner>
+-          <MGroup>
+-            <MSwitchItem :model-value="visionEnabled" icon="visibility" :title="t.petTool.vision" :text="t.petTool.visionDesc" :info="t.petTool.visionHelp" :disabled="visionToggleDisabled || visionConfirmPending" @update:model-value="onVisionToggle" />
+-            <template v-if="masterEnabled && visionEnabled">
+-              <MItem stack icon="schedule" :title="t.petTool.visionInterval" :text="t.petTool.visionIntervalDesc">
+-                <template #control>
+-                  <div class="m-pet__set">
+-                    <MChipSet v-model="visionIntervalSec" :label="t.petTool.visionInterval" :options="VISION_INTERVAL_PRESETS.map((v) => ({ value: v, label: formatSec(v) }))" />
+-                    <MField v-model.number="visionIntervalSec" type="number" :label="t.petTool.unitSec" :error="outside(visionIntervalSec, MIN_INTERVAL_SEC, MAX_INTERVAL_SEC) ? rangeText(MIN_INTERVAL_SEC, MAX_INTERVAL_SEC) : ''" />
+-                    <MNotice v-if="visionIntervalSec < 60" tone="warn">{{ t.petTool.visionCostHint }}</MNotice>
+-                  </div>
+-                </template>
+-              </MItem>
+-              <MItem action icon="bolt" :title="t.petTool.pokeNow" :text="pokeFailed ? t.petTool.pokeFailed : t.petTool.pokeNowDesc" :disabled="pokePending" @click="onPokeNow">
+-                <template #trail><MLoading v-if="pokePending" size="20px" /><span v-else class="m-pet__act">{{ t.petTool.pokeBtn }}</span></template>
+-              </MItem>
+-              <MItem action icon="history" :title="t.petTool.visionHistory" :text="t.petTool.visionHistoryDesc" @click="toggleHistory">
+-                <template #trail><span class="m-pet__act">{{ t.petTool.visionHistoryView }}</span></template>
+-              </MItem>
+-            </template>
+-          </MGroup>
+-          <template v-if="masterEnabled && visionEnabled && showHistory">
+-            <MEmpty v-if="visionHistory.length === 0" icon="history" :title="t.petTool.visionHistoryEmpty" />
+-            <template v-else>
+-              <MGroup><MItem v-for="(item, idx) in visionHistory" :key="idx" :title="item.text" :value="formatHistoryTime(item.timestamp)" /></MGroup>
+-              <div class="m-pet__row"><MButton variant="text" icon="delete" @click="onClearHistory">{{ t.petTool.visionHistoryClear }}</MButton></div>
+-            </template>
+-          </template>
+-        </MSection>
+ 
+         <div class="m-pet__row"><MButton variant="text" icon="restart_alt" :title="t.petTool.resetTooltip" @click="resetSpeechDefaults">{{ t.petTool.reset }}</MButton></div>
+       </div>
+@@ -85,13 +55,6 @@
+       </div>
+     </section>
+ 
+-    <MDialog :model-value="visionConfirmOpen" :title="t.petTool.visionPrivacyConfirm.title" icon="visibility" tone="info" @update:model-value="(v) => { if (!v) finishVisionConfirmation(false) }">
+-      <p>{{ t.petTool.visionPrivacyConfirm.message }}</p>
+-      <template #actions>
+-        <MButton variant="text" @click="finishVisionConfirmation(false)">{{ t.petTool.visionPrivacyConfirm.cancel }}</MButton>
+-        <MButton @click="finishVisionConfirmation(true)">{{ t.petTool.visionPrivacyConfirm.accept }}</MButton>
+-      </template>
+-    </MDialog>
+   </div>
+ </template>
+ 
+@@ -99,33 +62,22 @@
+ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+ import { invoke } from '@tauri-apps/api/core'
+ import { useI18n } from '../../desktop/i18n/index.js'
+-import { STORAGE_KEY, DEFAULT_CONFIG } from '../../composables/aiProviders.js'
+-import { isApiKeyRequired } from '../../composables/aiClient.js'
+ import { MBanner, MButton, MChipSet, MDialog, MEmpty, MField, MGroup, MIconButton, MItem, MLoading, MNotice, MSection, MSeg, MSwitchItem } from 'foundation-ui/vue'
+ import {
+   PET_MASTER_KEY,
+   PET_RANDOM_ENABLED_KEY,
+   PET_RANDOM_INTERVAL_KEY,
+   PET_RANDOM_JITTER_KEY,
+-  PET_VISION_ENABLED_KEY,
+-  PET_VISION_INTERVAL_KEY,
+   MIN_INTERVAL_SEC,
+   MAX_INTERVAL_SEC,
+   MAX_JITTER_PERCENT,
+   DEFAULT_RANDOM_INTERVAL_SEC,
+-  DEFAULT_VISION_INTERVAL_SEC,
+   DEFAULT_JITTER_PERCENT,
+   loadMasterEnabled,
+   loadRandomEnabled,
+   loadRandomIntervalSec,
+   loadJitterPercent,
+-  loadVisionEnabled,
+-  loadVisionIntervalSec,
+-  PET_VISION_HISTORY_KEY,
+-  loadVisionHistory,
+-  clearVisionHistory,
+   notifyPetConfigChanged,
+-  requestPetVision,
+ } from '../../composables/petSpeechConfig.js'
+ 
+ const { t, locale, toggleLocale } = useI18n()
+@@ -143,7 +95,6 @@ const outside = (v, min, max) => !(Number(v) >= min && Number(v) <= max)
+ const rangeText = (min, max) => `${min} – ${max}`
+ 
+ const INTERVAL_PRESETS = Object.freeze([15, 30, 60, 120, 300])
+-const VISION_INTERVAL_PRESETS = Object.freeze([30, 60, 120, 300, 600])
+ const JITTER_PRESETS = Object.freeze([0, 15, 30, 50])
+ 
+ const activeTab = ref('speech')
+@@ -151,18 +102,11 @@ const masterEnabled = ref(loadMasterEnabled())
+ const randomEnabled = ref(loadRandomEnabled())
+ const randomIntervalSec = ref(loadRandomIntervalSec())
+ const jitterPercent = ref(loadJitterPercent())
+-const visionEnabled = ref(loadVisionEnabled())
+-const visionIntervalSec = ref(loadVisionIntervalSec())
+-const aiConfigVersion = ref(0)
+-const serverAiConfig = ref(null)
+-const visionConfirmPending = ref(false)
+-const visionConfirmOpen = ref(false)
+-const toolbarShortcutEnabled = ref(true)
++const toolbarShortcutEnabled = ref(false)
+ const toolbarShortcutRegistered = ref(false)
+ const toolbarShortcutPending = ref(true)
+ const toolbarShortcutStateError = ref(false)
+ let tabTouchStart = null
+-let aiConfigRefreshGeneration = 0
+ 
+ const toolbarShortcutUnavailable = computed(
+   () => !toolbarShortcutPending.value
+@@ -201,77 +145,6 @@ async function onToolbarShortcutToggle(enabled) {
+   }
+ }
+ 
+-function hasUsableApiKey(key) {
+-  return typeof key === 'string' && Boolean(key.trim()) && !key.includes('****')
+-}
+-
+-// AI 配置状态（决定桌面观察是否可用）
+-const aiConfigReady = computed(() => {
+-  const configVersion = aiConfigVersion.value
+-  if (!Number.isFinite(configVersion)) return false
+-  try {
+-    const saved = localStorage.getItem(STORAGE_KEY)
+-    const localConfig = saved ? { ...DEFAULT_CONFIG, ...JSON.parse(saved) } : { ...DEFAULT_CONFIG }
+-    const cfg = serverAiConfig.value || localConfig
+-    return !!(cfg.enabled && (hasUsableApiKey(cfg.apiKey) || cfg.apiKeyConfigured || !isApiKeyRequired(cfg)))
+-  } catch {
+-    return false
+-  }
+-})
+-
+-async function refreshAiConfigStatus() {
+-  const generation = ++aiConfigRefreshGeneration
+-  try {
+-    const proxyUrl = await invoke('get_proxy_url_command')
+-    const response = await fetch(`${proxyUrl}/api/ai/config`)
+-    if (!response.ok) throw new Error(`Failed to load AI configuration (${response.status})`)
+-    const remoteConfig = await response.json()
+-    if (generation !== aiConfigRefreshGeneration) return false
+-    serverAiConfig.value = { ...DEFAULT_CONFIG, ...remoteConfig, apiKey: '' }
+-  } catch {
+-    if (generation !== aiConfigRefreshGeneration) return false
+-    serverAiConfig.value = null
+-  }
+-  return true
+-}
+-
+-function correctVisionEnabled() {
+-  if (!aiConfigReady.value && visionEnabled.value) visionEnabled.value = false
+-}
+-
+-const visionToggleDisabled = computed(() => !masterEnabled.value || !aiConfigReady.value)
+-
+-// 桌面观察历史
+-const visionHistory = ref(loadVisionHistory())
+-const showHistory = ref(false)
+-const pokePending = ref(false)
+-const pokeFailed = ref(false)
+-
+-function refreshHistory() {
+-  visionHistory.value = loadVisionHistory()
+-}
+-
+-function toggleHistory() {
+-  if (!showHistory.value) refreshHistory()
+-  showHistory.value = !showHistory.value
+-}
+-
+-function onClearHistory() {
+-  clearVisionHistory()
+-  visionHistory.value = []
+-}
+-
+-function formatHistoryTime(ts) {
+-  try {
+-    const d = new Date(ts)
+-    const hh = String(d.getHours()).padStart(2, '0')
+-    const mm = String(d.getMinutes()).padStart(2, '0')
+-    return `${hh}:${mm}`
+-  } catch {
+-    return ''
+-  }
+-}
+-
+ function formatSec(sec) {
+   if (sec >= 60) return `${Math.round(sec / 60)} ${t.value.petTool.unitMin}`
+   return `${sec} ${t.value.petTool.unitSec}`
+@@ -387,28 +260,6 @@ watch(jitterPercent, (v) => {
+   emitConfigChanged()
+ })
+ 
+-// 桌面观察开关：AI Key 未配置时强制下位
+-watch(visionEnabled, (v) => {
+-  if (suppressWatch) return
+-  if (v && !aiConfigReady.value) {
+-    safeAssign(visionEnabled, false)
+-    return
+-  }
+-  persistSetting(PET_VISION_ENABLED_KEY, String(!!v))
+-  emitConfigChanged()
+-})
+-
+-// 桌面观察间隔：clamp 后以毫秒写入（与 useDesktopPet 兼容）
+-watch(visionIntervalSec, (v) => {
+-  if (suppressWatch) return
+-  const c = clampInterval(v)
+-  if (c !== v) {
+-    safeAssign(visionIntervalSec, c)
+-  }
+-  persistSetting(PET_VISION_INTERVAL_KEY, String(c * 1000))
+-  emitConfigChanged()
+-})
+-
+ function setRandomIntervalPreset(sec) {
+   randomIntervalSec.value = sec
+ }
+@@ -417,90 +268,28 @@ function setJitterPreset(pct) {
+   jitterPercent.value = pct
+ }
+ 
+-function setVisionIntervalPreset(sec) {
+-  visionIntervalSec.value = sec
+-}
+-
+-function onVisionToggle(nextValue) {
+-
+-  if (!nextValue) {
+-    visionEnabled.value = false
+-    return
+-  }
+-  if (visionToggleDisabled.value || visionConfirmPending.value) return
+-
+-  visionConfirmPending.value = true
+-  visionConfirmOpen.value = true
+-}
+-
+-function finishVisionConfirmation(accepted) {
+-  if (!visionConfirmPending.value) return
+-  visionConfirmOpen.value = false
+-  visionConfirmPending.value = false
+-  if (accepted && !visionToggleDisabled.value) visionEnabled.value = true
+-}
+-
+-async function onPokeNow() {
+-  if (!aiConfigReady.value || !visionEnabled.value || pokePending.value) return
+-  pokePending.value = true
+-  pokeFailed.value = false
+-  try {
+-    const result = await requestPetVision({ ensureToolbar: true })
+-    if (result?.success) {
+-      refreshHistory()
+-    } else {
+-      pokeFailed.value = true
+-    }
+-  } catch (error) {
+-    console.warn('[桌宠设置] 立即观察失败:', error)
+-    pokeFailed.value = true
+-  } finally {
+-    pokePending.value = false
+-  }
+-}
+-
+-// 恢复对话相关默认（总开关 / 随机对话 / 桌面观察 / 各间隔）
+ function resetSpeechDefaults() {
+   suppressWatch = true
+-  masterEnabled.value = true
++  masterEnabled.value = false
+   randomEnabled.value = true
+   randomIntervalSec.value = DEFAULT_RANDOM_INTERVAL_SEC
+   jitterPercent.value = DEFAULT_JITTER_PERCENT
+-  visionEnabled.value = false
+-  visionIntervalSec.value = DEFAULT_VISION_INTERVAL_SEC
+   try {
+-    localStorage.setItem(PET_MASTER_KEY, 'true')
++    localStorage.setItem(PET_MASTER_KEY, 'false')
+     localStorage.setItem(PET_RANDOM_ENABLED_KEY, 'true')
+     localStorage.setItem(PET_RANDOM_INTERVAL_KEY, String(DEFAULT_RANDOM_INTERVAL_SEC))
+     localStorage.setItem(PET_RANDOM_JITTER_KEY, String(DEFAULT_JITTER_PERCENT))
+-    localStorage.setItem(PET_VISION_ENABLED_KEY, 'false')
+-    localStorage.setItem(PET_VISION_INTERVAL_KEY, String(DEFAULT_VISION_INTERVAL_SEC * 1000))
+   } catch (_) {}
+   Promise.resolve().then(() => { suppressWatch = false })
+   emitConfigChanged()
+ }
+ 
+ function syncSettingFromStorage(event) {
+-  if (event.key === PET_VISION_HISTORY_KEY) {
+-    if (showHistory.value) refreshHistory()
+-    return
+-  }
+-
+-  if (event.key === STORAGE_KEY) {
+-    aiConfigVersion.value += 1
+-    void refreshAiConfigStatus().then((applied) => {
+-      if (applied) correctVisionEnabled()
+-    })
+-    return
+-  }
+-
+   suppressWatch = true
+   if (event.key === PET_MASTER_KEY) masterEnabled.value = loadMasterEnabled()
+   else if (event.key === PET_RANDOM_ENABLED_KEY) randomEnabled.value = loadRandomEnabled()
+   else if (event.key === PET_RANDOM_INTERVAL_KEY) randomIntervalSec.value = loadRandomIntervalSec()
+   else if (event.key === PET_RANDOM_JITTER_KEY) jitterPercent.value = loadJitterPercent()
+-  else if (event.key === PET_VISION_ENABLED_KEY) visionEnabled.value = loadVisionEnabled()
+-  else if (event.key === PET_VISION_INTERVAL_KEY) visionIntervalSec.value = loadVisionIntervalSec()
+   else {
+     suppressWatch = false
+     return
+@@ -511,9 +300,6 @@ function syncSettingFromStorage(event) {
+ onMounted(() => {
+   window.addEventListener('storage', syncSettingFromStorage)
+   void loadToolbarShortcutStatus()
+-  void refreshAiConfigStatus().then((applied) => {
+-    if (applied) correctVisionEnabled()
+-  })
+ })
+ onUnmounted(() => window.removeEventListener('storage', syncSettingFromStorage))
+ </script>
 diff --git a/src/renderer/toolbar/ToolbarApp.vue b/src/renderer/toolbar/ToolbarApp.vue
-index 7428454..4dfdb91 100644
+index 7428454..762cdd2 100644
 --- a/src/renderer/toolbar/ToolbarApp.vue
 +++ b/src/renderer/toolbar/ToolbarApp.vue
-@@ -81,7 +81,6 @@ let pixiApp = null
+@@ -49,16 +49,11 @@ import { cursorPosition } from '@tauri-apps/api/window'
+ import { PhysicalPosition } from '@tauri-apps/api/dpi'
+ import { useI18n } from '../desktop/i18n/index.js'
+ import { ICONS } from 'foundation-ui/icons/icons.js'
+-import { callVisionLLM, isApiKeyRequired } from '../composables/aiClient.js'
+-import { STORAGE_KEY, DEFAULT_CONFIG } from '../composables/aiProviders.js'
+ import {
+   loadMasterEnabled,
+   loadRandomEnabled,
+   loadRandomIntervalSec,
+   loadJitterPercent,
+-  loadVisionEnabled,
+-  loadVisionIntervalSec,
+-  pushVisionHistory,
+   MIN_INTERVAL_SEC,
+   PET_SPEECH_CHANNEL,
+ } from '../composables/petSpeechConfig.js'
+@@ -81,7 +76,6 @@ let pixiApp = null
  let spriteFrames = []
  let currentSprite = null
  let animationTimer = null
@@ -3132,7 +5135,7 @@ index 7428454..4dfdb91 100644
  let pixiModulePromise = null
  let componentDisposed = false
  
-@@ -92,159 +91,13 @@ const loadPixi = async () => {
+@@ -92,159 +86,13 @@ const loadPixi = async () => {
    return pixiModulePromise
  }
  
@@ -3294,15 +5297,459 @@ index 7428454..4dfdb91 100644
  
  const cancelSpeechAnimationFrame = () => {
    if (speechRafId !== null) {
-@@ -432,7 +285,6 @@ watch(locale, () => {
+@@ -280,348 +128,34 @@ const showSpeech = () => {
+ 
+ // 直接显示桌面观察的状态或错误文本。
+ // 与 showSpeech 共用同一气泡组件与入场动画
+-const showSpeechRaw = (text, durationMs) => {
+-  if (componentDisposed || menuVisible.value || !loadMasterEnabled() || !text) return
+-  // 先关再开，确保 v-if 重新挂载、走 bubble-enter 过渡
+-  speechVisible.value = false
+-  if (speechTimer) {
+-    clearTimeout(speechTimer)
+-    speechTimer = null
+-  }
+-  cancelSpeechAnimationFrame()
+-  // 文本中可能含换行/缩进，统一压成单行避免气泡顶部高度异常
+-  const normalized = String(text).replace(/\s+/g, ' ').trim()
+-  const auto = Math.min(12000, 4000 + Math.floor(normalized.length / 8) * 1000)
+-  const ms = typeof durationMs === 'number' ? durationMs : auto
+-
+-  // 下一帧再设为 true，让 Vue 触发离开→进入过渡
+-  speechRafId = requestAnimationFrame(() => {
+-    speechRafId = null
+-    if (componentDisposed || menuVisible.value || !loadMasterEnabled()) return
+-    speechSource.value = 'vision'
+-    speechText.value = normalized
+-    speechVisible.value = true
+-    speechTimer = setTimeout(() => {
+-      speechVisible.value = false
+-    }, ms)
+-  })
+-}
+-
+-// ===== Vision 桌面观察 =====
+-
+-// 运行时文案统一从 i18n 读取（zh.js / en.js 中 petTool.runtime.*）
+-const rt = () => t.value.petTool?.runtime || {}
+-
+-const getAiConfig = async (signal) => {
+-  let localConfig
+-  let legacyKey = ''
+-  let sanitizedStoredConfig = null
+-  try {
+-    const saved = localStorage.getItem(STORAGE_KEY)
+-    const parsed = saved ? JSON.parse(saved) : {}
+-    legacyKey = typeof parsed.apiKey === 'string' && !parsed.apiKey.includes('****') ? parsed.apiKey : ''
+-    delete parsed.apiKey
+-    sanitizedStoredConfig = parsed
+-    localConfig = { ...DEFAULT_CONFIG, ...parsed, apiKey: '' }
+-    if (saved && !legacyKey) localStorage.setItem(STORAGE_KEY, JSON.stringify(parsed))
+-  } catch {
+-    localConfig = { ...DEFAULT_CONFIG, apiKey: '' }
+-  }
+-
+-  try {
+-    const proxyUrl = await awaitWithSignal(invoke('get_proxy_url_command'), signal)
+-    if (legacyKey) {
+-      const migration = await fetch(`${proxyUrl}/api/ai/config`, {
+-        method: 'POST',
+-        headers: { 'Content-Type': 'application/json' },
+-        body: JSON.stringify({ apiKeyAction: 'replace', apiKey: legacyKey }),
+-        signal,
+-      })
+-      const migrationResult = await migration.json().catch(() => ({}))
+-      if (!migration.ok || migrationResult.status === 'error') {
+-        throw new Error(migrationResult.error || `Failed to migrate AI credential (${migration.status})`)
+-      }
+-      localStorage.setItem(STORAGE_KEY, JSON.stringify(sanitizedStoredConfig))
+-    }
+-    const response = await fetch(`${proxyUrl}/api/ai/config`, { signal })
+-    if (response.ok) return { ...localConfig, ...(await response.json()), apiKey: '' }
+-  } catch {
+-    // Fall back to the safe local snapshot while Sunshine is unavailable.
+-  }
+-  return localConfig
+-}
+-
+-const isPetVisionEnabled = () => {
+-  // 总开关 + 桌面观察开关 双条件
+-  return loadMasterEnabled() && loadVisionEnabled()
+-}
+-
+-// 从各种原始错误中提取人可读的 message
+-const extractErrorMessage = (err) => {
+-  if (!err) return rt().visionUnknownError || ''
+-  let raw = typeof err === 'string' ? err : err?.message || String(err)
+-  const jsonMatch = raw.match(/\{[\s\S]*\}/)
+-  if (jsonMatch) {
+-    try {
+-      const parsed = JSON.parse(jsonMatch[0])
+-      const msg =
+-        parsed?.error?.message ||
+-        parsed?.message ||
+-        parsed?.data?.message ||
+-        parsed?.error
+-      if (typeof msg === 'string' && msg.trim()) return msg.trim()
+-    } catch {
+-      // 解析失败则回退到原始文本
+-    }
+-  }
+-  return raw
+-}
+-
+-// 错误特征 → i18n key 映射；命中即返回对应短提示
+-const VISION_ERROR_PATTERNS = [
+-  [/capture is already in progress/, 'visionBusy'],
+-  [/not a vlm|vision language model|text-only|no vision|不支持视觉|不支持图像/, 'notVlm'],
+-  [/401|unauthor|invalid api key/, 'unauthorized'],
+-  [/403|forbidden|permission/, 'forbidden'],
+-  [/404|not found|no such model/, 'notFound'],
+-  [/429|rate limit|too many|quota/, 'rateLimit'],
+-  [/timeout|timed out|abort/, 'timeout'],
+-  [/network|fetch failed|econn|enot|failed to fetch/, 'network'],
+-]
+-
+-const friendlyVisionError = (msg) => {
+-  const m = (msg || '').toLowerCase()
+-  const runtime = rt()
+-  const errors = runtime.errors || {}
+-  for (const [re, key] of VISION_ERROR_PATTERNS) {
+-    if (re.test(m)) return key === 'visionBusy' ? runtime.visionBusy || null : errors[key] || null
+-  }
+-  return null
+-}
+-
+-// 剥离 LLM 特殊 token / 思维链 / Markdown 代码块包裹
+-// 例如 GLM 系列会输出 <|begin_of_box|>...<|end_of_box|>，思维模型会输出 <think>...</think>
+-const sanitizeLlmReply = (raw) => {
+-  if (!raw) return ''
+-  let s = String(raw)
+-  // 思维链：DeepSeek-R1 / Claude thinking / Qwen
+-  s = s.replace(/<think>[\s\S]*?<\/think>/gi, '')
+-  s = s.replace(/<reasoning>[\s\S]*?<\/reasoning>/gi, '')
+-  // 包裹型特殊 token：<|...|>...<|...|>，先尝试提取 begin_of_box / answer 内的内容
+-  const boxed = s.match(/<\|begin_of_box\|>([\s\S]*?)<\|end_of_box\|>/i)
+-  if (boxed) s = boxed[1]
+-  const answered = s.match(/<\|begin_of_answer\|>([\s\S]*?)<\|end_of_answer\|>/i)
+-  if (answered) s = answered[1]
+-  // 去除残余的 <|...|> 标记
+-  s = s.replace(/<\|[^|]*\|>/g, '')
+-  // 去除 Markdown 代码块围栏（少数模型会包代码块）
+-  s = s.replace(/^```[a-z]*\s*|```\s*$/gim, '')
+-  // 去除前后引号
+-  s = s.trim().replace(/^["'「『]+|["'」』]+$/g, '')
+-  return s.trim()
+-}
+-
+-// 防止用户连点 / 多 trigger 同时跑
+-let visionInflight = false
+-let visionAbortController = null
+ watch(locale, () => {
+-  visionAbortController?.abort('locale-changed')
+   cancelSpeechAnimationFrame()
+   speechVisible.value = false
+   if (speechTimer) {
      clearTimeout(speechTimer)
      speechTimer = null
    }
 -  loadSpeechPhrases()
  })
- // 戳一下成功/失败后的冷静期，避免连按
- const VISION_COOLDOWN_MS = 3000
-@@ -927,22 +779,6 @@ const createSpriteFrameSet = async (imageSource) => {
+-// 戳一下成功/失败后的冷静期，避免连按
+-const VISION_COOLDOWN_MS = 3000
+-let visionCooldownUntil = 0
+-// 截图与 AI 请求共用一个 120s 截止时间。
+-const VISION_REQUEST_TIMEOUT_MS = 120000
+-
+-const awaitWithSignal = (promise, signal) => new Promise((resolve, reject) => {
+-  const rejectAborted = () => {
+-    const isTimeout = signal.reason === 'timeout'
+-    const error = new Error(isTimeout ? 'timeout' : 'cancelled')
+-    error.name = 'AbortError'
+-    error.isTimeout = isTimeout
+-    reject(error)
+-  }
+-  if (signal.aborted) {
+-    Promise.resolve(promise).catch(() => {})
+-    rejectAborted()
+-    return
+-  }
+-
+-  signal.addEventListener('abort', rejectAborted, { once: true })
+-  promise.then(
+-    (value) => {
+-      signal.removeEventListener('abort', rejectAborted)
+-      resolve(value)
+-    },
+-    (error) => {
+-      signal.removeEventListener('abort', rejectAborted)
+-      reject(error)
+-    }
+-  )
+-})
+-
+-const setVisionSpeech = (text) => {
+-  if (componentDisposed || menuVisible.value || !isPetVisionEnabled()) return false
+-  cancelSpeechAnimationFrame()
+-  speechSource.value = 'vision'
+-  speechText.value = text
+-  speechVisible.value = true
+-  if (speechTimer) clearTimeout(speechTimer)
+-  // 桌面观察的内容信息量较大，按文本长度自适应：基础 7s，每 8 字 +1s，最长 15s
+-  const showMs = Math.min(15000, 7000 + Math.floor(text.length / 8) * 1000)
+-  speechTimer = setTimeout(() => {
+-    speechVisible.value = false
+-  }, showMs)
+-  return true
+-}
+-
+-const tryVisionSpeech = async (isManual = false) => {
+-  const r = rt()
+-  if (visionInflight) {
+-    if (isManual) {
+-      console.info('[桌宠Vision] 已有请求进行中，跳过本次触发')
+-      showSpeechRaw(r.visionBusy || r.visionLoading || '')
+-    }
+-    return false
+-  }
+-  visionInflight = true
+-  const controller = new AbortController()
+-  visionAbortController = controller
+-  let visionTimedOut = false
+-  let applyCooldown = false
+-  const timeoutTimer = setTimeout(() => {
+-    visionTimedOut = true
+-    controller.abort('timeout')
+-  }, VISION_REQUEST_TIMEOUT_MS)
+-
+-  try {
+-    const config = await getAiConfig(controller.signal)
+-    if (!config.enabled || (!(config.apiKey || config.apiKeyConfigured) && isApiKeyRequired(config)) || !isPetVisionEnabled()) {
+-      if (isManual) showSpeechRaw(r.visionNotConfigured || '')
+-      return false
+-    }
+-
+-    // 冷静期：仅对 manual 触发提示，auto 静默跳过
+-    const now = Date.now()
+-    if (now < visionCooldownUntil) {
+-      if (isManual) {
+-        console.info('[桌宠Vision] 冷静期内，跳过', { remainMs: visionCooldownUntil - now })
+-        showSpeechRaw(r.visionCooldown || '')
+-      }
+-      return false
+-    }
+-    applyCooldown = true
+-
+-    // 手动触发：立即抢占当前气泡，显示加载提示，避免用户以为没生效
+-    if (isManual && r.visionLoading) {
+-      showSpeechRaw(r.visionLoading, 30000) // 30s 占位，下面成功/失败会覆盖
+-    }
+-
+-    const trigger = isManual ? 'manual' : 'auto'
+-    const t0 = performance.now()
+-    console.info(`[桌宠Vision] 开始捕获屏幕 trigger=${trigger} model=${config.model || '(default)'}`)
+-    const screenshot = await awaitWithSignal(invoke('capture_screenshot'), controller.signal)
+-    if (!screenshot) {
+-      console.info('[桌宠Vision] 未检测到可用显示器，跳过本次观察')
+-      // null 表示正常跳过：自动调度可以继续随机对话，手动请求也不显示失败。
+-      return null
+-    }
+-    const shotMs = Math.round(performance.now() - t0)
+-    const shotLen = typeof screenshot === 'string' ? screenshot.length : (screenshot?.byteLength || 0)
+-    console.info(`[桌宠Vision] 截图完成 ${shotMs}ms size=${shotLen}`)
+-
+-    const t1 = performance.now()
+-    const response = await awaitWithSignal(
+-      callVisionLLM(
+-        config,
+-        r.visionPrompt,
+-        r.visionUserMsg,
+-        screenshot,
+-        150,
+-        { signal: controller.signal }
+-      ),
+-      controller.signal
+-    )
+-    const llmMs = Math.round(performance.now() - t1)
+-    console.info(`[桌宠Vision] AI 响应 ${llmMs}ms`)
+-
+-    const cleaned = sanitizeLlmReply(response)
+-    if (cleaned) {
+-      if (!setVisionSpeech(cleaned)) return false
+-      // 写入历史（仅成功评论，不记录错误提示）
+-      pushVisionHistory(cleaned)
+-      return true
+-    }
+-    console.warn('[桌宠Vision] AI 返回空内容（清洗后）')
+-    if (isManual) showSpeechRaw(r.visionEmpty || '')
+-  } catch (err) {
+-    if (controller.signal.aborted && !visionTimedOut) {
+-      console.info('[桌宠Vision] 请求已取消:', controller.signal.reason || 'cancelled')
+-    } else if (visionTimedOut || err?.isTimeout || err?.name === 'AbortError') {
+-      console.warn('[桌宠Vision] 请求超时', VISION_REQUEST_TIMEOUT_MS, 'ms')
+-      if (isManual) showSpeechRaw(r.visionTimeout || '')
+-    } else {
+-      const raw = extractErrorMessage(err)
+-      console.warn('[桌宠Vision] 失败:', raw)
+-      if (isManual) {
+-        const friendly = friendlyVisionError(raw)
+-        const short = friendly || (raw.length > 35 ? raw.slice(0, 35) + '…' : raw)
+-        showSpeechRaw(`${r.visionErrorPrefix || ''}${short}`)
+-      }
+-    }
+-  } finally {
+-    clearTimeout(timeoutTimer)
+-    if (visionAbortController === controller) visionAbortController = null
+-    visionInflight = false
+-    if (isManual && applyCooldown) visionCooldownUntil = Date.now() + VISION_COOLDOWN_MS
+-  }
+-  return false
+-}
+-
+ // 调度状态：模块级，便于 config-changed 时重排
+ let nextRandomAt = 0
+-let nextVisionAt = 0
+ 
+ // 配置变化时根据"已等待时长"与新间隔取较小者，避免一改就等满整段
+ const rescheduleSpeech = () => {
+   const now = Date.now()
+   const randomIntervalMs = Math.max(MIN_INTERVAL_SEC, loadRandomIntervalSec()) * 1000
+-  const visionIntervalMs = Math.max(MIN_INTERVAL_SEC, loadVisionIntervalSec()) * 1000
+   if (nextRandomAt > now + randomIntervalMs) nextRandomAt = now + randomIntervalMs
+-  if (nextVisionAt > now + visionIntervalMs) nextVisionAt = now + visionIntervalMs
+   console.info('[桌宠] 配置变化，重新调度', {
+     randomInMs: nextRandomAt - now,
+-    visionInMs: nextVisionAt - now,
+   })
+ 
+   // 当前可见或等待下一帧显示的气泡若被总开关关闭，立即收起。
+   const masterOn = loadMasterEnabled()
+-  const visionOn = loadVisionEnabled()
+-  if ((!masterOn || !visionOn) && visionAbortController) {
+-    visionAbortController.abort('config-changed')
+-  }
+   if (!masterOn) {
+     cancelSpeechAnimationFrame()
+     speechVisible.value = false
+     if (speechTimer) { clearTimeout(speechTimer); speechTimer = null }
+     return
+   }
+-  if (!visionOn) {
+-    cancelSpeechAnimationFrame()
+-  }
+-  if (!speechVisible.value) return
+-  if (speechSource.value === 'vision' && !visionOn) {
+-    speechVisible.value = false
+-    if (speechTimer) { clearTimeout(speechTimer); speechTimer = null }
+-    return
+-  }
+   if (speechSource.value === 'random' && !loadRandomEnabled()) {
+     speechVisible.value = false
+     if (speechTimer) { clearTimeout(speechTimer); speechTimer = null }
+@@ -640,7 +174,6 @@ const startSpeechLoop = () => {
+   // 在一个定时器中轮询，避免互相干扰。
+   const TICK_MS = 1000
+   nextRandomAt = Date.now() + firstDelay
+-  nextVisionAt = Date.now() + firstDelay + 8000 // 视觉首次略后，避免启动后立即被截屏
+ 
+   const computeNextRandom = () => {
+     const intervalSec = Math.max(MIN_INTERVAL_SEC, loadRandomIntervalSec())
+@@ -649,30 +182,12 @@ const startSpeechLoop = () => {
+     return Date.now() + Math.max(MIN_INTERVAL_SEC, intervalSec + jitter) * 1000
+   }
+ 
+-  const computeNextVision = () => {
+-    const intervalSec = Math.max(MIN_INTERVAL_SEC, loadVisionIntervalSec())
+-    return Date.now() + intervalSec * 1000
+-  }
+-
+   speechInterval = setInterval(async () => {
+     if (speechTickRunning || !loadMasterEnabled() || menuVisible.value) return
+     speechTickRunning = true
+     try {
+       const now = Date.now()
+ 
+-      // 桌面观察（优先调度，如果到点则尝试截屏）
+-      if (loadVisionEnabled() && now >= nextVisionAt) {
+-        nextVisionAt = computeNextVision()
+-        const used = await tryVisionSpeech()
+-        if (used) {
+-          // 视觉说过话了，同时把随机对话下次点往后推一点避免接踵
+-          if (loadRandomEnabled()) {
+-            nextRandomAt = Math.max(nextRandomAt, Date.now() + Math.max(5, MIN_INTERVAL_SEC / 2) * 1000)
+-          }
+-          return
+-        }
+-      }
+-
+       // 随机对话
+       if (loadRandomEnabled() && now >= nextRandomAt) {
+         nextRandomAt = computeNextRandom()
+@@ -686,39 +201,6 @@ const startSpeechLoop = () => {
+ 
+ // 设置弹窗跨窗口通信
+ let speechBroadcast = null
+-const visionRequestStates = new Map()
+-
+-const sendVisionRequestStatus = (requestId, status, success) => {
+-  speechBroadcast?.postMessage({
+-    type: 'vision-status',
+-    requestId,
+-    status,
+-    ...(status === 'completed' ? { success: !!success } : {}),
+-  })
+-}
+-
+-const handleVisionRequest = async (requestId) => {
+-  if (!requestId) return
+-
+-  const existing = visionRequestStates.get(requestId)
+-  if (existing) {
+-    sendVisionRequestStatus(requestId, existing.status, existing.success)
+-    return
+-  }
+-
+-  if (visionRequestStates.size >= 100) {
+-    const oldestRequestId = visionRequestStates.keys().next().value
+-    visionRequestStates.delete(oldestRequestId)
+-  }
+-  visionRequestStates.set(requestId, { status: 'accepted' })
+-  sendVisionRequestStatus(requestId, 'accepted')
+-
+-  const result = await tryVisionSpeech(true)
+-  const success = result === true || result === null
+-  visionRequestStates.set(requestId, { status: 'completed', success })
+-  sendVisionRequestStatus(requestId, 'completed', success)
+-}
+-
+ const initSpeechBroadcast = () => {
+   try {
+     speechBroadcast = new BroadcastChannel(PET_SPEECH_CHANNEL)
+@@ -728,14 +210,8 @@ const initSpeechBroadcast = () => {
+       if (type === 'config-changed') {
+         // 设置面板修改了间隔等：根据新值收紧已有调度
+         rescheduleSpeech()
+-      } else if (type === 'vision-request') {
+-        await handleVisionRequest(message.requestId)
+-      } else if (type === 'poke-vision') {
+-        // 兼容旧版本设置窗口。
+-        await tryVisionSpeech(true)
+       } else if (type === 'poke') {
+-        // 兼容旧消息：优先视觉，失败则随机
+-        if (!(await tryVisionSpeech())) showSpeech()
++        if (loadMasterEnabled() && loadRandomEnabled()) showSpeech()
+       }
+     })
+   } catch (_) {}
+@@ -795,7 +271,6 @@ const clearLongPress = () => { if (longPressTimer !== null) { clearTimeout(longP
+ const toggleMenu = () => {
+   menuVisible.value = !menuVisible.value
+   if (menuVisible.value) {
+-    visionAbortController?.abort('menu-opened')
+     cancelSpeechAnimationFrame()
+     speechVisible.value = false
+     if (speechTimer) {
+@@ -927,22 +402,6 @@ const createSpriteFrameSet = async (imageSource) => {
    }
  }
  
@@ -3325,7 +5772,7 @@ index 7428454..4dfdb91 100644
  const createSpriteFrameSetFromBlob = async (blob) => {
    let imageBitmap
    try {
-@@ -953,51 +789,6 @@ const createSpriteFrameSetFromBlob = async (blob) => {
+@@ -953,51 +412,6 @@ const createSpriteFrameSetFromBlob = async (blob) => {
    return createSpriteFrameSet(imageBitmap)
  }
  
@@ -3377,7 +5824,7 @@ index 7428454..4dfdb91 100644
  // 生成本地备用桌宠（当网络和缓存都不可用时）
  // 用 Canvas 绘制 4x4 共 16 帧简单表情图案
  const generateFallbackSpritesheet = () => {
-@@ -1091,61 +882,18 @@ const initPixiApp = async () => {
+@@ -1091,61 +505,18 @@ const initPixiApp = async () => {
    pixiApp = app
  
    let frameSet = null
@@ -3448,7 +5895,7 @@ index 7428454..4dfdb91 100644
    }
  
    // 如果远程和缓存都失败了，使用本地生成的 fallback
-@@ -1219,28 +967,6 @@ const cleanupPixiApp = () => {
+@@ -1219,28 +590,6 @@ const cleanupPixiApp = () => {
    currentSprite = null
  }
  
@@ -3477,7 +5924,7 @@ index 7428454..4dfdb91 100644
  // 自定义拖拽（使用 PointerEvent 统一处理鼠标和触摸，替代 data-tauri-drag-region）
  const appWindow = getCurrentWindow()
  let isDragging = false
-@@ -2043,22 +1769,15 @@ onMounted(async () => {
+@@ -2043,24 +1392,15 @@ onMounted(async () => {
    try {
      await initPixiApp()
    } catch (error) {
@@ -3497,10 +5944,12 @@ index 7428454..4dfdb91 100644
  onUnmounted(() => {
    componentDisposed = true
 -  phraseLoadGeneration += 1
-   visionAbortController?.abort('disposed')
-   visionAbortController = null
+-  visionAbortController?.abort('disposed')
+-  visionAbortController = null
    dragDisposed = true
-@@ -2068,18 +1787,10 @@ onUnmounted(() => {
+   clearLongPress()
+   clearDragState()
+@@ -2068,18 +1408,10 @@ onUnmounted(() => {
      unlistenDragScaleChanged()
      unlistenDragScaleChanged = null
    }
@@ -3519,6 +5968,14 @@ index 7428454..4dfdb91 100644
    if (startupSpeechTimer) {
      clearTimeout(startupSpeechTimer)
      startupSpeechTimer = null
+@@ -2100,7 +1432,6 @@ onUnmounted(() => {
+     try { speechBroadcast.close() } catch (_) {}
+     speechBroadcast = null
+   }
+-  visionRequestStates.clear()
+ })
+ </script>
+ 
 diff --git a/vite.config.js b/vite.config.js
 index 1b7b76e..d7fc0c5 100644
 --- a/vite.config.js

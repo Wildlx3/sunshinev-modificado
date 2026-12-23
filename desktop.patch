@@ -525,7 +525,7 @@ index fb409b4..1d36b9b 100644
  }
  
 diff --git a/src-tauri/src/desktop_settings.rs b/src-tauri/src/desktop_settings.rs
-index 3ed9933..f6d6d15 100644
+index 3ed9933..e847ab1 100644
 --- a/src-tauri/src/desktop_settings.rs
 +++ b/src-tauri/src/desktop_settings.rs
 @@ -71,8 +71,8 @@ impl Default for DesktopSettings {
@@ -557,7 +557,67 @@ index 3ed9933..f6d6d15 100644
      apply_clipboard_files(settings.clipboard_files_enabled);
      if let Err(e) = apply_auto_start(settings) {
          log::warn!("Failed to reconcile GUI auto-start registration: {}", e);
-@@ -640,12 +636,12 @@ mod tests {
+@@ -549,56 +545,9 @@ pub fn ensure_sunshine_started_async() {
+ async fn ensure_sunshine_started() -> Result<(), String> {
+     #[cfg(target_os = "windows")]
+     {
+-        use std::os::windows::process::CommandExt;
+-
+-        const CREATE_NO_WINDOW: u32 = 0x08000000;
+-
+-        let already_running = tokio::task::spawn_blocking(|| {
+-            std::process::Command::new("powershell")
+-                .args([
+-                    "-NoProfile",
+-                    "-Command",
+-                    "if (Get-Process sunshine -ErrorAction SilentlyContinue) { 'true' } else { 'false' }",
+-                ])
+-                .creation_flags(CREATE_NO_WINDOW)
+-                .output()
+-        })
+-        .await
+-        .map_err(|e| e.to_string())?
+-        .map_err(|e| e.to_string())
+-        .map(|output| crate::text_encoding::decode_console_bytes(&output.stdout).contains("true"))?;
+-
+-        if already_running {
+-            return Ok(());
+-        }
+-
+-        let install_dir = crate::sunshine::install_dir();
+-        let sunshine_exe = install_dir.join("sunshine.exe");
+-        if !sunshine_exe.exists() {
+-            return Err(format!(
+-                "sunshine.exe not found: {}",
+-                sunshine_exe.display()
+-            ));
+-        }
+-
+-        if sunshine_service_matches_install(&install_dir)? {
+-            std::process::Command::new("powershell")
+-                .args([
+-                    "-NoProfile",
+-                    "-Command",
+-                    "Start-Service -Name 'SunshineService'",
+-                ])
+-                .creation_flags(CREATE_NO_WINDOW)
+-                .spawn()
+-                .map_err(|e| e.to_string())?;
+-        } else {
+-            std::process::Command::new(&sunshine_exe)
+-                .current_dir(&install_dir)
+-                .creation_flags(CREATE_NO_WINDOW)
+-                .spawn()
+-                .map_err(|e| e.to_string())?;
+-        }
+-        Ok(())
++        tokio::task::spawn_blocking(crate::sunshine_service::ensure_started)
++            .await
++            .map_err(|e| e.to_string())?
+     }
+ 
+     #[cfg(not(target_os = "windows"))]
+@@ -640,12 +589,12 @@ mod tests {
      }
  
      #[test]
@@ -573,7 +633,7 @@ index 3ed9933..f6d6d15 100644
      }
  
      #[test]
-@@ -672,12 +668,12 @@ mod tests {
+@@ -672,12 +621,12 @@ mod tests {
      }
  
      #[test]
@@ -667,6 +727,31 @@ index 7b47274..bebcd9c 100644
          for invalid in [
              "http://github.com/example/project/releases/download/v1/a.zip",
              "https://github.com.example.invalid/a.zip",
+diff --git a/src-tauri/src/host_facts.rs b/src-tauri/src/host_facts.rs
+index a4899f4..570ef7d 100644
+--- a/src-tauri/src/host_facts.rs
++++ b/src-tauri/src/host_facts.rs
+@@ -60,12 +60,20 @@ fn service_state() -> (String, u32) {
+ 
+ #[cfg(target_os = "windows")]
+ fn read() -> Result<HostFacts, String> {
++    let dir = crate::sunshine::install_dir();
++    let local = crate::sunshine_service::install_processes(&dir, true)?;
+     let processes: Vec<Proc> = crate::device_probe::processes_named("sunshine")?
+         .into_iter()
++        .filter(|p| local.iter().any(|(pid, _)| *pid == p.pid))
+         .map(|p| Proc { pid: p.pid, name: p.name, created_ms: crate::device_probe::unix_ms_from_filetime(p.created).unwrap_or(0) })
+         .collect();
+     let host = host_facts_math::pick_host(&processes);
+     let (service, service_pid) = service_state();
++    let (service, service_pid) = match crate::desktop_settings::sunshine_service_matches_install(&dir) {
++        Ok(true) => (service, service_pid),
++        Ok(false) => ("missing".to_string(), 0),
++        Err(_) => ("unknown".to_string(), 0),
++    };
+     Ok(HostFacts {
+         running: host.is_some(),
+         pid: host.map_or(0, |p| p.pid),
 diff --git a/src-tauri/src/main.rs b/src-tauri/src/main.rs
 index 0e22944..7ff235d 100644
 --- a/src-tauri/src/main.rs
@@ -682,6 +767,293 @@ index 0e22944..7ff235d 100644
              desktop_settings::get_desktop_settings,
              desktop_settings::save_desktop_settings,
              desktop_settings::load_toolbar_shortcut_status,
+diff --git a/src-tauri/src/proxy_server.rs b/src-tauri/src/proxy_server.rs
+index 3308ade..6f0d32f 100644
+--- a/src-tauri/src/proxy_server.rs
++++ b/src-tauri/src/proxy_server.rs
+@@ -170,7 +170,18 @@ pub fn get_proxy_health_check() -> ProxyHealthCheck {
+ #[tauri::command]
+ pub async fn probe_sunshine_host(timeout_ms: Option<u64>) -> Result<u16, String> {
+     let timeout = std::time::Duration::from_millis(timeout_ms.unwrap_or(2500).clamp(500, 10_000));
+-    wait_for_host(timeout).await
++    let before = get_sunshine_target();
++    let result = wait_for_host(timeout).await;
++    if result.is_err() {
++        // The panel can start before the host has written its configured port.
++        // Use the normal resolver, including explicit runtime and command-line targets.
++        if let Ok(current) = refresh_sunshine_target_internal().await {
++            if current != before {
++                return wait_for_host(std::time::Duration::from_millis(500)).await;
++            }
++        }
++    }
++    result
+ }
+ 
+ /// How long one answer of the host counts as "ready" for the callers that only need to know it is up (not the status).
+@@ -215,6 +226,9 @@ pub(crate) async fn wait_for_host(timeout: std::time::Duration) -> Result<u16, S
+             Err(error) => {
+                 let text = error_chain(&*error);
+                 if std::time::Instant::now() + std::time::Duration::from_millis(100) >= deadline {
++                    if let Some(reason) = credential_failure_of(&*error) {
++                        log::warn!("Sunshine probe: {} (config/local-auth.token)", reason.label());
++                    }
+                     return Err(text);
+                 }
+                 tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+@@ -3116,6 +3130,19 @@ mod tests {
+         }
+     }
+ 
++    #[tokio::test]
++    async fn native_probe_recovers_after_configured_port_changes() {
++        let _guard = TEST_LOCK.lock().await;
++        let port = unused_local_port().await;
++        let target = spawn_one_shot_http_server("ready").await;
++        set_sunshine_target(format!("http://127.0.0.1:{port}"));
++        *TEST_REFRESH_TARGET.lock().unwrap() = Some(target.clone());
++        let status = probe_sunshine_host(Some(500)).await;
++        *TEST_REFRESH_TARGET.lock().unwrap() = None;
++        assert_eq!(status.unwrap(), 200);
++        assert_eq!(get_sunshine_target(), target);
++    }
++
+     #[tokio::test]
+     async fn proxy_retries_with_refreshed_target_when_port_changes() {
+         let _guard = TEST_LOCK.lock().await;
+diff --git a/src-tauri/src/sunshine_service/mod.rs b/src-tauri/src/sunshine_service/mod.rs
+index b3213d8..32d83eb 100644
+--- a/src-tauri/src/sunshine_service/mod.rs
++++ b/src-tauri/src/sunshine_service/mod.rs
+@@ -16,6 +16,12 @@ mod elevated;
+ mod probe;
+ #[cfg(target_os = "windows")]
+ mod scm;
++#[cfg(target_os = "windows")]
++mod startup;
++#[cfg(target_os = "windows")]
++pub(crate) use startup::ensure_started;
++#[cfg(target_os = "windows")]
++pub(crate) use probe::install_processes;
+ 
+ pub(crate) use model::StartType;
+ #[allow(unused_imports)]
+diff --git a/src-tauri/src/sunshine_service/scm.rs b/src-tauri/src/sunshine_service/scm.rs
+index 5185716..3d93590 100644
+--- a/src-tauri/src/sunshine_service/scm.rs
++++ b/src-tauri/src/sunshine_service/scm.rs
+@@ -2,8 +2,8 @@
+ //!
+ //! Reads need only SC_MANAGER_CONNECT and SERVICE_QUERY_CONFIG /
+ //! SERVICE_QUERY_STATUS, which the default service DACL grants to
+-//! interactive users. Changes (SERVICE_CHANGE_CONFIG, SERVICE_START,
+-//! SERVICE_STOP) are only attempted by the elevated helper.
++//! interactive users. Changes (SERVICE_CHANGE_CONFIG,
++//! SERVICE_STOP) are only attempted by the elevated helper. Automatic startup may request SERVICE_START.
+ 
+ use super::model::{Operation, SERVICE_NAME, StartType};
+ use windows::Win32::System::Services::{
+@@ -220,6 +220,17 @@ fn stop(service: &ScHandle) -> Result<(), i32> {
+     wait_for_state(service, 1)
+ }
+ 
++/// Only request startup, with the caller's rights. Recheck the image on the handle used to start.
++pub(super) fn request_start(dir: &std::path::Path) -> Result<(), u32> {
++    use windows::Win32::System::Services::{SERVICE_QUERY_CONFIG, SERVICE_START, StartServiceW};
++    let service = open_service(SERVICE_QUERY_CONFIG | SERVICE_START)?.ok_or(1060u32)?;
++    let config = query_config(&service)?;
++    if !super::model::service_binary_matches_install(&config.binary_path, &dir.to_string_lossy()) {
++        return Err(13); // ERROR_INVALID_DATA
++    }
++    unsafe { StartServiceW(service.0, None) }.map_err(|e| win32_code(&e))
++}
++
+ fn start(service: &ScHandle) -> Result<(), i32> {
+     unsafe {
+         match windows::Win32::System::Services::StartServiceW(service.0, None) {
+diff --git a/src-tauri/src/sunshine_service/startup.rs b/src-tauri/src/sunshine_service/startup.rs
+new file mode 100644
+index 0000000..55f6816
+--- /dev/null
++++ b/src-tauri/src/sunshine_service/startup.rs
+@@ -0,0 +1,177 @@
++//! Automatic start never stops a process, prompts for UAC or edits the service.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++enum State {
++    Occupied,
++    Portable,
++    Stopped,
++    Disabled,
++}
++
++fn launch(
++    inspect: impl Fn() -> Result<State, String>,
++    request: impl FnOnce() -> Result<(), u32>,
++    may_fallback: impl FnOnce() -> Result<bool, String>,
++    start_user: impl FnOnce() -> Result<(), String>,
++) -> Result<(), String> {
++    match inspect()? {
++        State::Occupied | State::Disabled => Ok(()),
++        State::Portable => start_user(),
++        State::Stopped => match request() {
++            Ok(()) | Err(1056) => Ok(()), // ERROR_SERVICE_ALREADY_RUNNING
++            Err(5) if may_fallback()? => match inspect()? {
++                // ERROR_ACCESS_DENIED: another launcher may have won.
++                State::Stopped => start_user(),
++                State::Occupied | State::Disabled => Ok(()),
++                State::Portable => {
++                    Err("SunshineService registration changed during startup".into())
++                }
++            },
++            Err(code) => Err(format!("StartServiceW failed (Windows {code})")),
++        },
++    }
++}
++
++#[cfg(target_os = "windows")]
++pub(crate) fn ensure_started() -> Result<(), String> {
++    use super::{model::StartType, probe, scm, status::ScmState};
++    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
++    let _guard = LOCK.lock().map_err(|_| "Sunshine startup lock poisoned")?;
++    let dir = crate::sunshine::install_dir();
++    let inspect = || {
++        // An unreadable image may be our elevated host. Never launch a second one.
++        if !probe::install_processes(&dir, true)?.is_empty() {
++            return Ok(State::Occupied);
++        }
++        let service = probe::scm_layer(&dir);
++        if let Some(error) = service.error {
++            return Err(error);
++        }
++        if !service.installed || !service.belongs_to_install {
++            return Ok(State::Portable);
++        }
++        if service.start_type == Some(StartType::Disabled) {
++            return Ok(State::Disabled);
++        }
++        if service.state == Some(ScmState::Stopped) && service.service_pid.is_none() {
++            return Ok(State::Stopped);
++        }
++        Ok(State::Occupied)
++    };
++    launch(
++        inspect,
++        || {
++            let result = scm::request_start(&dir);
++            if result == Err(5) {
++                log::warn!("SunshineService: access denied (5), rechecking before user-mode start");
++            }
++            result
++        },
++        || crate::utils::is_running_as_admin().map(|admin| !admin),
++        || {
++            let port = crate::sunshine::configured_web_ui_port()
++                .ok_or("Cannot read Sunshine configuration")?;
++            let addr = std::net::SocketAddr::from(([127, 0, 0, 1], port));
++            if std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_millis(200))
++                .is_ok()
++            {
++                return Err(format!(
++                    "Local port {port} already in use; skipping Sunshine startup"
++                ));
++            }
++            if !probe::install_processes(&dir, true)?.is_empty() {
++                return Ok(());
++            }
++            log::info!("Starting Sunshine in user mode");
++            probe::start_install_process(&dir)
++        },
++    )
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use std::cell::Cell;
++
++    fn scenario(
++        first: State,
++        code: Result<(), u32>,
++        second: Result<State, String>,
++    ) -> (bool, bool, bool) {
++        let requested = Cell::new(false);
++        let started = Cell::new(false);
++        let result = launch(
++            || {
++                if requested.get() {
++                    second.clone()
++                } else {
++                    Ok(first)
++                }
++            },
++            || {
++                requested.set(true);
++                code
++            },
++            || Ok(true),
++            || {
++                started.set(true);
++                Ok(())
++            },
++        );
++        (requested.get(), started.get(), result.is_ok())
++    }
++
++    #[test]
++    fn denied_start_never_falls_back_with_elevated_or_unknown_token() {
++        for allowed in [Ok(false), Err("token unavailable".into())] {
++            assert!(launch(|| Ok(State::Stopped), || Err(5), || allowed, || panic!()).is_err());
++        }
++    }
++
++    #[test]
++    fn portable_starts_without_requesting_service_rights() {
++        assert_eq!(
++            scenario(State::Portable, Err(5), Ok(State::Portable)),
++            (false, true, true)
++        );
++    }
++
++    #[test]
++    fn denied_and_still_stopped_falls_back() {
++        assert_eq!(
++            scenario(State::Stopped, Err(5), Ok(State::Stopped)),
++            (true, true, true)
++        );
++    }
++
++    #[test]
++    fn no_duplicate_or_disabled_start() {
++        for state in [State::Occupied, State::Disabled] {
++            assert_eq!(scenario(state, Ok(()), Ok(state)), (false, false, true));
++            assert_eq!(
++                scenario(State::Stopped, Err(5), Ok(state)),
++                (true, false, true)
++            );
++        }
++    }
++
++    #[test]
++    fn successful_or_concurrent_start_never_falls_back() {
++        for code in [Ok(()), Err(1056)] {
++            assert_eq!(
++                scenario(State::Stopped, code, Ok(State::Stopped)),
++                (true, false, true)
++            );
++        }
++    }
++
++    #[test]
++    fn unknown_errors_or_changed_registration_fail_closed() {
++        for next in [Err("query failed".into()), Ok(State::Portable)] {
++            assert_eq!(scenario(State::Stopped, Err(5), next), (true, false, false));
++        }
++        assert_eq!(
++            scenario(State::Stopped, Err(1053), Ok(State::Stopped)),
++            (true, false, false)
++        );
++    }
++}
 diff --git a/src-tauri/src/tray.rs b/src-tauri/src/tray.rs
 index 6d3b8d5..b28a38d 100644
 --- a/src-tauri/src/tray.rs
@@ -908,7 +1280,7 @@ index 979130f..113110c 100644
              assert!(MENU.contains(&format!("\"{id}\"")), "menu.rs has no '{id}'");
          }
 diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
-index a321545..78a7d0c 100644
+index a321545..e49095e 100644
 --- a/src-tauri/src/update.rs
 +++ b/src-tauri/src/update.rs
 @@ -399,61 +399,44 @@ pub async fn check_for_updates_internal(
@@ -965,7 +1337,7 @@ index a321545..78a7d0c 100644
 -            info.is_latest = true;
 -            info.latest_note = note.map(|note| note.code().to_string());
 -            return Ok(Some(info));
-+const PATCH_VERSION: &str = "1.1.3";
++const PATCH_VERSION: &str = "1.1.4";
 +const PATCH_RELEASES: &str = "https://github.com/Wildlx3/sunshinev-modificado/releases";
 +
 +fn patch_version(tag: &str) -> Option<[u32; 3]> {
@@ -1683,7 +2055,7 @@ index 6640e1b..cceb082 100644
          };
          info!("📝 更新偏好设置: 包含预发布版本 = {include}");
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index e31ac8e..eec13e5 100644
+index e31ac8e..f738651 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,7 +1,7 @@
@@ -1692,7 +2064,7 @@ index e31ac8e..eec13e5 100644
 -  "productName": "Sunshine GUI",
 -  "version": "0.0.0-dev",
 +  "productName": "EternalReSunshine",
-+  "version": "1.1.3",
++  "version": "1.1.4",
    "identifier": "com.212333.app",
    "build": {
      "beforeDevCommand": "npm run dev:renderer",
@@ -1748,7 +2120,7 @@ index 39cbf79..239cebb 100644
  
  test('the Panel has no 退出登录 row: the WebUI keeps its own log out in a browser', () => {
 diff --git a/src/renderer/components/ControlPanelPage.vue b/src/renderer/components/ControlPanelPage.vue
-index 15e39e2..d48e18d 100644
+index 15e39e2..96fac43 100644
 --- a/src/renderer/components/ControlPanelPage.vue
 +++ b/src/renderer/components/ControlPanelPage.vue
 @@ -8,27 +8,12 @@
@@ -1756,7 +2128,7 @@ index 15e39e2..d48e18d 100644
        <MSection :title="t.sidebar.softwareUpdate">
          <MGroup>
 -          <MItem icon="info" :title="t.sidebar.currentVersion" :text="currentVersion">
-+          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.3">
++          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.4">
              <template #trail><MButton variant="tonal" icon="refresh" :loading="checkingUpdate" @click="checkUpdate">{{ t.sidebar.checkUpdate }}</MButton></template>
            </MItem>
            <MItem icon="schedule" :title="t.sidebar.lastCheck" :text="lastCheck.text() || t.sidebar.notChecked" />
@@ -2336,7 +2708,7 @@ index 4639b9c..4b67eb3 100644
      <MDialog :model-value="!!revoking" :title="fs.revoke" icon="delete" tone="warning" @update:model-value="(v) => { if (!v) revoking = null }">
        <p>{{ revoking && fs.revokeConfirm.replace('{name}', revoking.name || revoking.id) }}</p>
 diff --git a/src/renderer/components/UpdateDialog.vue b/src/renderer/components/UpdateDialog.vue
-index d4625e1..122d67f 100644
+index d4625e1..025300f 100644
 --- a/src/renderer/components/UpdateDialog.vue
 +++ b/src/renderer/components/UpdateDialog.vue
 @@ -1,416 +1,22 @@
@@ -2383,7 +2755,7 @@ index d4625e1..122d67f 100644
 -  </MUpdateSheet>
 +  <MSheet v-model="visible" title="EternalReSunshine · GitHub Releases" :close-label="t.updateDialog.close">
 +    <MGroup>
-+      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.3" />
++      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.4" />
 +      <MItem action icon="open_in_new" :title="t.sidebar.stableChannel" :text="updateInfo?.version || 'GitHub Releases'" @click="openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +    </MGroup>
 +  </MSheet>
@@ -3061,7 +3433,7 @@ index 647327d..97525f6 100644
              <MItem v-for="c in COLORS" :key="c.key" :icon="c.icon" :title="r[c.label]" :value="'#' + config[c.key]">
                <template #trail><label class="m-rtss__color"><span :style="{ background: '#' + config[c.key] }" /><input type="color" :value="'#' + config[c.key]" :aria-label="r[c.label]" @change="config[c.key] = $event.target.value.slice(1).toUpperCase()" /></label></template>
 diff --git a/src/renderer/components/m3e/aboutChannel.test.js b/src/renderer/components/m3e/aboutChannel.test.js
-index 9a9b931..a71bfd5 100644
+index 9a9b931..3d11512 100644
 --- a/src/renderer/components/m3e/aboutChannel.test.js
 +++ b/src/renderer/components/m3e/aboutChannel.test.js
 @@ -4,14 +4,48 @@ import { readFileSync } from 'node:fs'
@@ -3082,7 +3454,7 @@ index 9a9b931..a71bfd5 100644
 +  assert.doesNotMatch(read('./AboutPage.vue'), /:update-channel=|@channel-change=/)
 +  assert.doesNotMatch(read('../SidebarMenu.vue'), /@channel-change=/)
 +  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
-+  assert.match(about, /Parche de EternalReSunshine 1\.1\.3/)
++  assert.match(about, /Parche de EternalReSunshine 1\.1\.4/)
 +  assert.match(about, /Foundation Sunshine .*6b66314222be/)
 +  assert.match(about, /T.developers/)
 +  assert.match(about, /T.contributorsAll.*open\(CONTRIBUTORS_URL\)/)

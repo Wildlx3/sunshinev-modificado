@@ -580,14 +580,14 @@ index 983db9d..722583c 100644
    </div>
  </template>
 diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
-index dd788fe..fe67637 100644
+index dd788fe..cbdedef 100644
 --- a/src_assets/common/assets/web/components/common/VersionCard.vue
 +++ b/src_assets/common/assets/web/components/common/VersionCard.vue
 @@ -27,6 +27,7 @@
        <MSeg v-if="updates.length > 1" :model-value="selected" block :options="channelOptions" :label="$t('index.check_updates')" @update:model-value="pickChannel" />
      </template>
      <template #notice>
-+      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.3 · GitHub Releases</a>
++      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.4 · GitHub Releases</a>
        <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
        <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
      </template>
@@ -696,7 +696,7 @@ index 9afc353..e430bca 100644
  }
  
 diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
-index b3e9492..d8d794f 100644
+index b3e9492..5d4600f 100644
 --- a/src_assets/common/assets/web/composables/useVersion.js
 +++ b/src_assets/common/assets/web/composables/useVersion.js
 @@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
@@ -761,7 +761,7 @@ index b3e9492..d8d794f 100644
 -      notifyPreReleases.value = toBoolean(config.notify_pre_releases)
 -      version.value = new SunshineVersion(null, config.version)
 +      notifyPreReleases.value = false
-+      version.value = new SunshineVersion(null, '1.1.3')
++      version.value = new SunshineVersion(null, '1.1.4')
        // the build record is a nicety: an older host without it, or a failed read, never fails the version check
        try {
          const record = await apiJson('/api/version')
@@ -1316,7 +1316,7 @@ index bedf5d9..af89588 100644
 +  assert.ok(about.includes("['available', 'error'].includes(update.state.value)"))
  })
 diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
-index 52ebcfb..744af9a 100644
+index 52ebcfb..bdec7ab 100644
 --- a/src_assets/common/assets/web/tests/useVersion.test.js
 +++ b/src_assets/common/assets/web/tests/useVersion.test.js
 @@ -4,6 +4,7 @@ import test from 'node:test'
@@ -1426,11 +1426,11 @@ index 52ebcfb..744af9a 100644
 -    assert.equal(same.installedVersionNotStable.value, false, installed)
 -    assert.equal(same.stableBuildAvailable.value, false, installed)
 +test('compares the patch version independently of Foundation build dates', async (t) => {
-+  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', false], ['v1.1.3', false], ['v1.1.4', true], ['v1.10.0', true], ['v0.9.0', false]]) {
++  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', false], ['v1.1.3', false], ['v1.1.4', false], ['v1.1.5', true], ['v1.10.0', true], ['v0.9.0', false]]) {
 +    hostWith(t, { stable, build: { dirty: false } })
 +    const state = useVersion()
 +    await state.fetchVersions({ version: '2026.1222.9999' }, true)
-+    assert.equal(state.version.value.version, '1.1.3')
++    assert.equal(state.version.value.version, '1.1.4')
 +    assert.equal(state.stableBuildAvailable.value, expected, stable)
    }
 -

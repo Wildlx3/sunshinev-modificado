@@ -96,6 +96,19 @@ index 2c202c0..ac56acd 100644
    const extra = CARD[code]
    if (!extra) return base
    return { ...base, ...extra }
+diff --git a/src/css/helptiles.css b/src/css/helptiles.css
+index 5b30443..b516dc5 100644
+--- a/src/css/helptiles.css
++++ b/src/css/helptiles.css
+@@ -4,7 +4,7 @@
+ /* on the About page of the Web UI the row is the first thing in the column of the page (the control panel puts it in a section): the room under it is its own */
+ .m-about .m-helptiles { margin-bottom: 14px; }
+ .m-helptiles__grid { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; grid-template-columns: repeat(2, minmax(0, 196px)); justify-content: start; }
+-@container helptiles (min-width: 628px) { .m-helptiles__grid { grid-template-columns: repeat(4, 148px); } }
++@container helptiles (min-width: 628px) { .m-helptiles__grid { grid-template-columns: repeat(2, 148px); } }
+ .m-helptiles__cell { min-width: 0; container: helptile / inline-size; }
+ 
+ .m-helptile { all: unset; box-sizing: border-box; position: relative; isolation: isolate; overflow: hidden; display: flex; flex-direction: column; width: 100%; aspect-ratio: 1 / 1; min-width: 0; padding: 16px 18px 14px; border-radius: var(--m-dash-radius, 28px); background: var(--m-card); color: var(--md-sys-color-on-surface); cursor: pointer; -webkit-tap-highlight-color: transparent;
 diff --git a/src/locale/eternalEs.js b/src/locale/eternalEs.js
 new file mode 100644
 index 0000000..fb7245b
@@ -320,21 +333,24 @@ index ec75b1f..2d025a8 100644
    divider, { t: 'support' },
  ]
 diff --git a/src/vue/MAbout.vue b/src/vue/MAbout.vue
-index 8c3ca1c..d86f051 100644
+index 8c3ca1c..792abef 100644
 --- a/src/vue/MAbout.vue
 +++ b/src/vue/MAbout.vue
-@@ -23,8 +23,8 @@ import { announcementTexts } from './announcementTexts.js'
+@@ -23,10 +23,9 @@ import { announcementTexts } from './announcementTexts.js'
  import { useDeveloperMode } from './useDeveloperMode.js'
  import { useCommunityLinks } from './useCommunityLinks.js'
  import MGithubMark from './MGithubMark.vue'
 -import { starTargets } from './starCard.js'
 -import { BILIBILI, CONTRIBUTORS, CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
+-import { avatarImage, avatarUrl } from '../about/avatars.js'
+-import { fillText } from './guideTexts.js'
 +import { BASE_VERSION, checkOriginal } from '../about/originalRelease.js'
-+import { CONTRIBUTORS, CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
- import { avatarImage, avatarUrl } from '../about/avatars.js'
- import { fillText } from './guideTexts.js'
++import { CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
++import { avatarImage } from '../about/avatars.js'
  import MMascot from './MMascot.vue'
-@@ -86,7 +86,6 @@ watch(creditsOpen, (on, was) => { if (was && !on) friends.value = true })
+ import MProductHero from './MProductHero.vue'
+ import { VIVI } from '../about/mascot.js'
+@@ -86,7 +85,6 @@ watch(creditsOpen, (on, was) => { if (was && !on) friends.value = true })
  // until the look is chosen, a person at the comparison can set `foundation.about.variant` (a | b | c) in the local storage
  const pref = () => { try { return localStorage.getItem('foundation.about.variant') || '' } catch { return '' } }
  const look = computed(() => ['a', 'b', 'c'].find((v) => v === (props.variant || pref())) || 'a')
@@ -342,7 +358,7 @@ index 8c3ca1c..d86f051 100644
  const T = computed(() => aboutTexts(props.locale, props.texts))
  // the second line of the 版本 row: the version, then the channel and the build date (the stamp the version carries), when there are any
  const versionLine = computed(() => versionSubline({ version: shownVersion.value || T.value.versionUnknown, channel: channelLabel.value, built: built.value && `${T.value.built} ${built.value}` }))
-@@ -114,8 +113,7 @@ const built = computed(() => {
+@@ -114,8 +112,7 @@ const built = computed(() => {
  // 构建详情: what the build recorded; the summary line is the short commit and the package
  const buildList = computed(() => buildRows(props.build, T.value))
  const buildSummary = computed(() => [identity.value?.commitShort, T.value.buildPackages?.[identity.value?.package]].filter(Boolean).join(' · '))
@@ -352,10 +368,17 @@ index 8c3ca1c..d86f051 100644
  const shownVersion = computed(() => String(props.version || '').replace(/^[vV](?=\d)/, ''))
  
  const copied = ref('')
-@@ -164,13 +162,20 @@ const shownContributors = computed(() => (allFaces.value ? CONTRIBUTORS : CONTRI
- // the QQ group and the documentation come from the community file when it is published (bundled README values until then, offline, or when it does not validate)
+@@ -157,20 +154,22 @@ const onUpdate = () => {
+   emit(s === 'available' ? 'open-update' : 'check')
+ }
+ 
+-// two rows of faces (about 28), the rest behind a +N chip that opens them in place
+-const FACES = 28
+-const allFaces = ref(false)
+-const shownContributors = computed(() => (allFaces.value ? CONTRIBUTORS : CONTRIBUTORS.slice(0, FACES)))
+-// the QQ group and the documentation come from the community file when it is published (bundled README values until then, offline, or when it does not validate)
  const community = useCommunityLinks({ locale: toRef(props, 'locale') })
- const linkGroups = computed(() => [['docs', 'changelog'], ['github', 'issues', 'qq']].map((ids) => ids.map((id) => community.links.value.find((l) => l.id === id)).filter(Boolean)))
+-const linkGroups = computed(() => [['docs', 'changelog'], ['github', 'issues', 'qq']].map((ids) => ids.map((id) => community.links.value.find((l) => l.id === id)).filter(Boolean)))
 -// 官网 and B 站: two cards under the top area, the doors to the project outside GitHub. The site follows the interface language (.cn for Chinese) and the community file; the channel is one address.
 -const brandCards = computed(() => {
 -  const site = community.links.value.find((l) => l.id === 'site')
@@ -363,6 +386,7 @@ index 8c3ca1c..d86f051 100644
 -    ...(site ? [{ id: 'site', icon: site.icon, title: T.value.site, detail: linkDetail(site, props.locale), url: resolveLink(site, props.locale) }] : []),
 -    { id: 'bilibili', icon: BILIBILI.icon, title: T.value.bilibili, detail: BILIBILI.host, url: BILIBILI.url },
 -  ]
++const linkGroups = computed(() => [['docs', 'changelog'], ['github']].map((ids) => ids.map((id) => community.links.value.find((l) => l.id === id)).filter(Boolean)))
 +const original = ref({ state: 'idle' })
 +async function checkFoundation() {
 +  if (original.value.state === 'checking') return
@@ -380,13 +404,13 @@ index 8c3ca1c..d86f051 100644
  })
  const linkText = (id) => T.value[id === 'license' ? 'license' : id] || id
  const open = (url) => emit('open', url)
-@@ -207,37 +212,33 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -207,37 +206,33 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
  
  <template>
    <MPage :title="T.title" class="m-about" :class="{ 'm-about--friends': friends }" :updated="update.checkedAt || 0" :refreshing="update.state === 'checking'" refreshable :locale="locale" @refresh="emit('check')">
 +    <MSection>
 +      <MGroup>
-+        <MItem icon="verified" title="Parche de EternalReSunshine 1.1.0" :text="'Foundation Sunshine ' + BASE_VERSION + ' · 6b66314222be'" />
++        <MItem icon="verified" title="Parche de EternalReSunshine 1.1.1" :text="'Foundation Sunshine ' + BASE_VERSION + ' · 6b66314222be'" />
 +        <MItem action icon="open_in_new" title="GitHub Releases · EternalReSunshine" text="Wildlx3/sunshinev-modificado" @click="open('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +      </MGroup>
 +    </MSection>
@@ -432,7 +456,7 @@ index 8c3ca1c..d86f051 100644
      <!-- 版本, as the About of a phone shows it: one row, the version and its second line (channel and the build date the version carries; a row of
           its own for either would only repeat the version). Under it, in the same list, 更新通道 when the product lets the person choose it here. Seven quick taps on the row turn developer mode on and open 制作人员; a long press or the
           button at the end copies the version. The row is a list item of two buttons side by side (never a button inside a button). -->
-@@ -261,10 +262,7 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -261,10 +256,7 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
              <template v-for="row in buildList" :key="row.id"><dt>{{ row.label }}</dt><dd :data-build="row.id"><span class="m-about__buildval">{{ row.value }}</span><MIconButton v-if="row.copy" :icon="commitCopied ? 'check_circle' : 'content_copy'" :label="commitCopied ? T.copied : T.copyCommit" @click="copyCommit(row.copy)" /></dd></template>
            </dl>
          </details>
@@ -444,7 +468,16 @@ index 8c3ca1c..d86f051 100644
        </MGroup>
        <p v-if="devNote" id="m-about-devnote" class="m-about__devnote" role="status">{{ devNote }}</p>
      </MSection>
-@@ -300,7 +298,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -284,7 +276,7 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+     <slot name="help" />
+ 
+     <MSection :title="T.projectTitle">
+-      <!-- one segmented list per kind: the site, then the repository; the licence is listed once, under the open-source thanks -->
++      <!-- Documentation and repository links -->
+       <MGroup v-for="(group, gi) in linkGroups" :key="gi" class="m-about__linkgroup">
+         <MItem v-for="link in group" :key="link.id" action :icon="link.icon" :title="linkText(link.id)" :text="linkDetail(link, locale)" @click="open(resolveLink(link, locale))"><template #trail><MIcon name="open_in_new" /></template></MItem>
+       </MGroup>
+@@ -300,22 +292,13 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
            </button>
            <div class="m-about__person-actions">
              <MButton variant="tonal" size="sm" :aria-label="`${T.follow} · ${person.login}`" @click="open(person.url)"><MGithubMark :size="16" />{{ T.follow }}</MButton>
@@ -452,7 +485,23 @@ index 8c3ca1c..d86f051 100644
            </div>
          </li>
        </ul>
-@@ -332,7 +329,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+     </MSection>
+ 
+-    <MSection :title="T.contributors">
++    <MSection>
+       <MGroup>
+-        <MItem :title="fillText(T.contributorsLine, { n: CONTRIBUTORS.length })" plain stack>
+-          <template #control>
+-            <ul class="m-about__grid">
+-              <li v-for="person in shownContributors" :key="person.id"><button type="button" class="m-about__face" :title="person.login" :aria-label="person.login" @click="open(person.url)"><img :src="avatarUrl(person.avatar)" alt="" width="40" height="40" loading="lazy" decoding="async" /></button></li>
+-              <li v-if="CONTRIBUTORS.length > FACES"><button type="button" class="m-about__more" :aria-expanded="allFaces" @click="allFaces = !allFaces">{{ allFaces ? T.less : `+${CONTRIBUTORS.length - FACES}` }}</button></li>
+-            </ul>
+-          </template>
+-        </MItem>
+         <MItem action icon="history" :title="T.contributorsAll" @click="open(CONTRIBUTORS_URL)"><template #trail><MIcon name="open_in_new" /></template></MItem>
+       </MGroup>
+     </MSection>
+@@ -332,7 +315,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
      <!-- the plain notes of the first screen, again: the program is free, and how to support it (the product may link the second line to its update-source setting) -->
      <div class="m-about__notes" data-about-notes>
        <p data-note="free">{{ S.freeNotice }}</p>
@@ -460,7 +509,7 @@ index 8c3ca1c..d86f051 100644
      </div>
  
      <MSection v-if="consent || errors" :title="E.consentSection">
-@@ -343,13 +339,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -343,13 +325,6 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
        <MPrivacyMore :errors="errors" :consent="consent" :locale="locale" :preview-loader="previewLoader" />
      </MSection>
  
@@ -475,7 +524,7 @@ index 8c3ca1c..d86f051 100644
      <!-- the easter egg: 薇薇 centred at the end of the page with her slogan under her; a click gives a speech bubble with one of a few short lines,
           six quick clicks bring the pixel friends -->
 diff --git a/src/vue/MCaptionVersion.vue b/src/vue/MCaptionVersion.vue
-index 9774be2..e7d1968 100644
+index 9774be2..fa7cb81 100644
 --- a/src/vue/MCaptionVersion.vue
 +++ b/src/vue/MCaptionVersion.vue
 @@ -20,7 +20,7 @@ const props = defineProps({
@@ -483,7 +532,7 @@ index 9774be2..e7d1968 100644
  const emit = defineEmits(['copied', 'open-update'])
  const T = computed(() => captionTexts(props.locale, props.texts))
 -const view = computed(() => titleVersionView({ version: props.version, build: props.build }))
-+const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.1.0', full: 'EternalReSunshine 1.1.0', test: false, testFrom: '' }))
++const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.1.1', full: 'EternalReSunshine 1.1.1', test: false, testFrom: '' }))
  const tip = computed(() => `${titleVersionTip(view.value, T.value)}\n${T.value.copyHint}`)
  const updateShort = computed(() => shortVersion(props.update))
  const updateTip = computed(() => fill(T.value.updateTip, { version: props.update }))
@@ -684,7 +733,7 @@ index 436cc52..49ad683 100644
 -  </MDialog>
  </template>
 diff --git a/src/vue/MGuideChannel.vue b/src/vue/MGuideChannel.vue
-index 1a7772e..61e45b1 100644
+index 1a7772e..384986b 100644
 --- a/src/vue/MGuideChannel.vue
 +++ b/src/vue/MGuideChannel.vue
 @@ -20,10 +20,9 @@ const emit = defineEmits(['open-url'])
@@ -707,11 +756,11 @@ index 1a7772e..61e45b1 100644
 -      <h2 class="m-guide__label">{{ C.source }}</h2>
 -      <MGuideUpdate :locale="locale" :state="state" :callbacks="callbacks" @open-url="(url) => emit('open-url', url)" />
 -    </template>
-+    <p class="m-guide__note">EternalReSunshine 1.1.0 · GitHub Releases</p>
++    <p class="m-guide__note">EternalReSunshine 1.1.1 · GitHub Releases</p>
    </div>
  </template>
 diff --git a/src/vue/MGuideFlow.vue b/src/vue/MGuideFlow.vue
-index 01f06af..a64a4dc 100644
+index 01f06af..3a11900 100644
 --- a/src/vue/MGuideFlow.vue
 +++ b/src/vue/MGuideFlow.vue
 @@ -200,7 +200,7 @@ const pickLocale = (value) => props.callbacks.setLocale?.(value)
@@ -738,23 +787,102 @@ index 01f06af..a64a4dc 100644
                <div v-if="pageId === 'intro'" class="m-guide__notes" data-guide-notes>
 -      <p data-note="support">{{ S.supportLine }}</p>
 -      <p v-if="errorsNotice" data-note="errors">{{ errorsParts[0] }}<button v-if="callbacks.openPrivacy" type="button" class="m-guide__notelink" data-note-link @click="callbacks.openPrivacy()">{{ C.errorsNoticeLink }}</button><template v-else>{{ C.errorsNoticeLink }}</template>{{ errorsParts[1] }}</p>
-+      <p>EternalReSunshine 1.1.0 · GitHub Releases</p>
++      <p>EternalReSunshine 1.1.1 · GitHub Releases</p>
      </div>
              </div>
            </template>
 diff --git a/src/vue/MHelpTiles.vue b/src/vue/MHelpTiles.vue
-index 185e9d4..e33ccbd 100644
+index 185e9d4..944fbf9 100644
 --- a/src/vue/MHelpTiles.vue
 +++ b/src/vue/MHelpTiles.vue
-@@ -50,7 +50,7 @@ const tiles = computed(() => {
-     feedback: feedbackOf(replies.value),
-     downloads: download.value,
-   }, T.value, (at) => doctorAgo(at, D))
--  return errors.hosted > 0 ? all : all.filter((t) => t.id !== 'feedback')
-+  return all.filter((t) => t.id !== 'feedback')
+@@ -1,25 +1,10 @@
+ <script setup>
+-// The four tiles at the top of 帮助与关于 (docs/help-tiles.md): 软件更新, 主机体检, 反馈问题, 客户端下载. One anatomy, the small tile of the overview: the header (glyph and name), one value,
+-// one state line, one action. The whole tile is the button; the action in the corner of it says what a press does. What each tile shows is helpTiles/model.js; the product hands in
+-// what it already knows and acts on the events:
+-//   update    { state: 'idle' | 'checking' | 'available' | 'latest' | 'error', installed, next, checkedAt }  the product's own update check; nothing here asks the network
+-//   doctor    the kept summary of the last check ({ at, counts, empty }), or leave it out: it is read from the storage MDoctor writes
+-// Events: `check` (a press on an idle, up-to-date or failed update), `open-update` (a press on an available update: the product opens its sheet), `doctor`, `downloads`.
+-// 反馈问题 shows the person's own feedback from what this window kept (feedback/replies.js: the reports it sent, the answers that came back); a press opens the form, or the answer when one waits. It shows only where
+-// a form host is mounted. Where nothing was sent yet, and where no system was chosen for 客户端下载, the tile states nothing: the action is its hero.
+ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+ import MIcon from './MIcon.vue'
+-import { helpTiles, tileLabel } from '../helpTiles/model.js'
++import { updateTile, doctorTile, tileLabel } from '../helpTiles/model.js'
+ import { helpTileTexts } from '../helpTiles/texts.js'
+ import { doctorTexts, doctorAgo } from '../doctor/texts.js'
+ import { readDoctorSummary } from '../doctor/model.js'
+-import { useErrors } from './useErrors.js'
+-import { loadState, saveState, dismissItem } from '../feedback/replies.js'
+-import { replySheet } from './feedback/useFeedbackReplies.js'
+-import { useNotify } from '../notify/store.js'
+-import { recommendForOs } from '../clients/recommend.js'
+-import { osChipName } from '../clients/catalogue.js'
+-import { chosenOs } from '../clients/osChoice.js'
+ 
+ const props = defineProps({
+   locale: { type: String, default: 'en' },
+@@ -27,54 +12,26 @@ const props = defineProps({
+   doctor: { type: Object, default: undefined },
+   /** the key MDoctor keeps its summary under */
+   doctorKey: { type: String, default: 'foundation.doctor.last' },
+-  /** the logs a report carries, when the page has them */
+-  logs: { type: String, default: '' },
  })
- // what the window knows of its own feedback: the answers not opened yet (the newest one's title), the reports kept, and the state of the newest report (an answer of the developers, or that it was fixed)
- const feedbackOf = (state) => {
+-const emit = defineEmits(['check', 'open-update', 'doctor', 'downloads'])
++const emit = defineEmits(['check', 'open-update', 'doctor'])
+ const T = computed(() => helpTileTexts(props.locale))
+-const { state: errors, reportFeedback } = useErrors()
+ // the last doctor result is read when the page opens and when the window comes back (a check that ran on another page is finished by then)
+ const kept = ref(null)
+-const replies = ref(loadState())
+-const readKept = () => { try { kept.value = readDoctorSummary(globalThis.localStorage, props.doctorKey) } catch { kept.value = null } try { replies.value = loadState() } catch { /* the storage is not there */ } }
++const readKept = () => { try { kept.value = readDoctorSummary(globalThis.localStorage, props.doctorKey) } catch { kept.value = null } }
+ onMounted(() => { readKept(); window.addEventListener('focus', readKept) })
+ onBeforeUnmount(() => window.removeEventListener('focus', readKept))
+-const download = computed(() => {
+-  try { const os = chosenOs(); return os ? { os: osChipName(os, props.locale), client: recommendForOs(os)?.client?.name || '' } : {} } catch { return {} }
+-})
+ const tiles = computed(() => {
+   const D = doctorTexts(props.locale)
+-  const all = helpTiles({
+-    update: props.update,
+-    doctor: props.doctor === undefined ? kept.value : props.doctor,
+-    feedback: feedbackOf(replies.value),
+-    downloads: download.value,
+-  }, T.value, (at) => doctorAgo(at, D))
+-  return errors.hosted > 0 ? all : all.filter((t) => t.id !== 'feedback')
++  const ago = (at) => doctorAgo(at, D)
++  const doctor = props.doctor === undefined ? kept.value : props.doctor
++  return [updateTile(props.update, T.value, ago), doctorTile(doctor, T.value, ago)]
+ })
+-// what the window knows of its own feedback: the answers not opened yet (the newest one's title), the reports kept, and the state of the newest report (an answer of the developers, or that it was fixed)
+-const feedbackOf = (state) => {
+-  const open = state.inbox.filter((i) => !i.dismissed).sort((a, b) => b.at - a.at)
+-  const r = state.reports[0]
+-  const mine = r ? state.inbox.filter((i) => i.key === r.key) : []
+-  return { unread: open.length, newest: open[0]?.title || '', count: state.reports.length, latest: r ? { at: r.at, status: mine.some((i) => i.kind === 'fixed') ? 'fixed' : mine.length ? 'replied' : 'processing' } : null }
+-}
+-function openReply() {
+-  const item = replies.value.inbox.filter((i) => !i.dismissed).sort((a, b) => b.at - a.at)[0]
+-  if (!item) return reportFeedback({ logs: props.logs })
+-  replySheet.item = item
+-  replySheet.open = true
+-  saveState(dismissItem(loadState(), item.id))
+-  useNotify().clearSystem(`feedback-reply:${item.id}`)
+-  replies.value = loadState()
+-}
++
+ function press(tile) {
+   const k = tile.action.kind
+   if (k === 'none') return
+   if (tile.id === 'update') emit(k === 'open' ? 'open-update' : 'check')
+   else if (tile.id === 'doctor') emit('doctor')
+-  else if (tile.id === 'feedback') (k === 'replies' ? openReply() : reportFeedback({ logs: props.logs }))
+-  else emit('downloads')
+ }
+ </script>
+ 
 diff --git a/src/vue/MHomeDash.vue b/src/vue/MHomeDash.vue
 index 27ebcd8..70f73a4 100644
 --- a/src/vue/MHomeDash.vue

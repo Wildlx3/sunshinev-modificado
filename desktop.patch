@@ -908,7 +908,7 @@ index 979130f..113110c 100644
              assert!(MENU.contains(&format!("\"{id}\"")), "menu.rs has no '{id}'");
          }
 diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
-index a321545..76e7ebb 100644
+index a321545..d79b314 100644
 --- a/src-tauri/src/update.rs
 +++ b/src-tauri/src/update.rs
 @@ -399,61 +399,44 @@ pub async fn check_for_updates_internal(
@@ -965,7 +965,7 @@ index a321545..76e7ebb 100644
 -            info.is_latest = true;
 -            info.latest_note = note.map(|note| note.code().to_string());
 -            return Ok(Some(info));
-+const PATCH_VERSION: &str = "1.1.0";
++const PATCH_VERSION: &str = "1.1.1";
 +const PATCH_RELEASES: &str = "https://github.com/Wildlx3/sunshinev-modificado/releases";
 +
 +fn patch_version(tag: &str) -> Option<[u32; 3]> {
@@ -1683,7 +1683,7 @@ index 6640e1b..cceb082 100644
          };
          info!("📝 更新偏好设置: 包含预发布版本 = {include}");
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index e31ac8e..f46c1a5 100644
+index e31ac8e..d1ca325 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,7 +1,7 @@
@@ -1692,7 +1692,7 @@ index e31ac8e..f46c1a5 100644
 -  "productName": "Sunshine GUI",
 -  "version": "0.0.0-dev",
 +  "productName": "EternalReSunshine",
-+  "version": "1.1.0",
++  "version": "1.1.1",
    "identifier": "com.212333.app",
    "build": {
      "beforeDevCommand": "npm run dev:renderer",
@@ -1748,7 +1748,7 @@ index 39cbf79..239cebb 100644
  
  test('the Panel has no 退出登录 row: the WebUI keeps its own log out in a browser', () => {
 diff --git a/src/renderer/components/ControlPanelPage.vue b/src/renderer/components/ControlPanelPage.vue
-index 15e39e2..2e98c8e 100644
+index 15e39e2..6b2e03b 100644
 --- a/src/renderer/components/ControlPanelPage.vue
 +++ b/src/renderer/components/ControlPanelPage.vue
 @@ -8,27 +8,12 @@
@@ -1756,7 +1756,7 @@ index 15e39e2..2e98c8e 100644
        <MSection :title="t.sidebar.softwareUpdate">
          <MGroup>
 -          <MItem icon="info" :title="t.sidebar.currentVersion" :text="currentVersion">
-+          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.0">
++          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.1">
              <template #trail><MButton variant="tonal" icon="refresh" :loading="checkingUpdate" @click="checkUpdate">{{ t.sidebar.checkUpdate }}</MButton></template>
            </MItem>
            <MItem icon="schedule" :title="t.sidebar.lastCheck" :text="lastCheck.text() || t.sidebar.notChecked" />
@@ -1782,10 +1782,22 @@ index 15e39e2..2e98c8e 100644
          </MGroup>
        </MSection>
        <PanelOptions :locale="locale" />
-@@ -67,11 +52,9 @@
+@@ -49,9 +34,8 @@
+       </MSection>
+     </template>
+     <template v-else>
+-      <!-- the four things a person comes to 帮助与关于 for, first; the update state is on its tile, and 关于 says it on its second line -->
+       <MSection>
+-        <MHelpTiles :locale="locale" :update="update" @check="emit('check-update')" @open-update="emit('open-update')" @doctor="emit('open-doctor')" @downloads="emit('webui-navigate', '/downloads')" />
++        <MHelpTiles :locale="locale" :update="update" @check="emit('check-update')" @open-update="emit('open-update')" @doctor="emit('open-doctor')" />
+       </MSection>
+       <MSection>
+         <MGroup>
+@@ -66,12 +50,9 @@
+         <MGroup>
            <MItem action icon="keyboard" :title="t.toolbar.shortcutGuide" @click="shortcutsOpen = true" />
            <MItem action icon="bug_report" :title="t.m3e.system.troubleshooting" @click="emit('webui-navigate', '/troubleshooting')" />
-           <MItem action icon="public" :title="t.sidebar.officialWebsite" @click="actions.openUrl('https://www.alkaidlab.com/')"><template #trail><MIcon name="open_in_new" /></template></MItem>
+-          <MItem action icon="public" :title="t.sidebar.officialWebsite" @click="actions.openUrl('https://www.alkaidlab.com/')"><template #trail><MIcon name="open_in_new" /></template></MItem>
 -          <MItem action icon="favorite" :title="t.m3e.home.sponsor" @click="sponsorOpen = true" />
          </MGroup>
        </MSection>
@@ -1794,7 +1806,7 @@ index 15e39e2..2e98c8e 100644
      </template>
    </MPage>
  </template>
-@@ -80,7 +63,6 @@
+@@ -80,7 +61,6 @@
  import { computed, onMounted, ref } from 'vue'
  import { MPage, MSection, MGroup, MItem, MSourceList, MChoiceItem, MSeg, MButton, MIcon, MFieldItem, MSupportSheet, useNotify, aboutTexts, coachTexts, guideTexts, remoteTexts, MHelpTiles } from 'foundation-ui/vue'
  import { helpTileTexts, aboutLine } from 'foundation-ui/help-tiles'
@@ -1802,7 +1814,7 @@ index 15e39e2..2e98c8e 100644
  import ShortcutsSheet from './m3e/ShortcutsSheet.vue'
  import { usePanelPart } from '../composables/panelParts.js'
  import { useI18n } from '../desktop/i18n/index.js'
-@@ -89,8 +71,6 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
+@@ -89,8 +69,6 @@ import { openBigScreenWithNotice } from '../composables/openBigScreen.js'
  import PanelOptions from './m3e/PanelOptions.vue'
  import { ROUTES } from '../composables/useRouter.js'
  import { useUpdateCheckTime } from '../composables/useUpdateCheckTime.js'
@@ -1811,7 +1823,7 @@ index 15e39e2..2e98c8e 100644
  const props = defineProps({
    page: { type: String, required: true },
    tools: { type: Array, default: () => [] },
-@@ -122,7 +102,7 @@ const heading = computed(() => {
+@@ -122,7 +100,7 @@ const heading = computed(() => {
    const s = t.value.sidebar
    if (props.page === ROUTES.TOOLBOX) return { title: s.toolbox, description: s.toolboxDescription }
    if (props.page === ROUTES.PANEL_SETTINGS) return { title: s.panelSettings, description: s.panelSettingsDescription }
@@ -1820,7 +1832,7 @@ index 15e39e2..2e98c8e 100644
  })
  const themeOptions = computed(() => [
    { value: 'system', label: t.value.sidebar.systemTheme, icon: 'tonality' }, { value: 'light', label: t.value.sidebar.lightMode, icon: 'light_mode' }, { value: 'dark', label: t.value.sidebar.darkMode, icon: 'dark_mode' },
-@@ -132,20 +112,10 @@ const localeOptions = computed(() => {
+@@ -132,20 +110,10 @@ const localeOptions = computed(() => {
    const systemName = LOCALE_NAMES[props.systemLocale] || props.systemLocale
    return [{ value: 'system', label: guide.value.intro.followSystem + ' · ' + systemName }, ...DESKTOP_LOCALES.map((code) => ({ value: code, label: LOCALE_NAMES[code] }))]
  })
@@ -2324,7 +2336,7 @@ index 4639b9c..4b67eb3 100644
      <MDialog :model-value="!!revoking" :title="fs.revoke" icon="delete" tone="warning" @update:model-value="(v) => { if (!v) revoking = null }">
        <p>{{ revoking && fs.revokeConfirm.replace('{name}', revoking.name || revoking.id) }}</p>
 diff --git a/src/renderer/components/UpdateDialog.vue b/src/renderer/components/UpdateDialog.vue
-index d4625e1..0dc5d6a 100644
+index d4625e1..5e26dd9 100644
 --- a/src/renderer/components/UpdateDialog.vue
 +++ b/src/renderer/components/UpdateDialog.vue
 @@ -1,416 +1,22 @@
@@ -2371,7 +2383,7 @@ index d4625e1..0dc5d6a 100644
 -  </MUpdateSheet>
 +  <MSheet v-model="visible" title="EternalReSunshine · GitHub Releases" :close-label="t.updateDialog.close">
 +    <MGroup>
-+      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.0" />
++      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.1" />
 +      <MItem action icon="open_in_new" :title="t.sidebar.stableChannel" :text="updateInfo?.version || 'GitHub Releases'" @click="openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +    </MGroup>
 +  </MSheet>
@@ -2757,10 +2769,25 @@ index d4625e1..0dc5d6a 100644
 -.m-update-github { display: flex; justify-content: flex-start; margin-block: 0 4px; }
 -</style>
 diff --git a/src/renderer/components/feedbackEntry.test.js b/src/renderer/components/feedbackEntry.test.js
-index 268c952..14af089 100644
+index 268c952..a917aac 100644
 --- a/src/renderer/components/feedbackEntry.test.js
 +++ b/src/renderer/components/feedbackEntry.test.js
-@@ -13,7 +13,7 @@ test('帮助与关于 has the 反馈问题 tile with 软件更新, 主机体检
+@@ -5,15 +5,20 @@ import fs from 'node:fs'
+ // 反馈: a tile at the top of 帮助与关于 and an action of the search, both opening the form of MErrorHost (mounted for the whole window)
+ const read = (p) => fs.readFileSync(new URL(p, import.meta.url), 'utf8')
+ 
+-test('帮助与关于 has the 反馈问题 tile with 软件更新, 主机体检 and 客户端下载 first, and the search can run 反馈', () => {
++test('Help keeps updates and diagnostics without the client download or official site', () => {
+   const page = read('./ControlPanelPage.vue')
+-  assert.match(page, /<MHelpTiles :locale="locale" :update="update" @check="emit\('check-update'\)" @open-update="emit\('open-update'\)" @doctor="emit\('open-doctor'\)" @downloads="emit\('webui-navigate', '\/downloads'\)" \/>/)
++  assert.match(page, /<MHelpTiles :locale="locale" :update="update" @check="emit\('check-update'\)" @open-update="emit\('open-update'\)" @doctor="emit\('open-doctor'\)" \/>/)
++  assert.doesNotMatch(page, /@downloads=|officialWebsite/)
++  assert.doesNotMatch(read('../composables/panelNav.js'), /id: ROUTES.WEB_DOWNLOADS/)
++  const tiles = read('../../../node_modules/foundation-ui/src/vue/MHelpTiles.vue')
++  assert.match(tiles, /return \[updateTile.*doctorTile/)
++  assert.doesNotMatch(tiles, /downloadsTile|feedbackTile|chosenOs|replies\.value/)
+   assert.match(page, /import \{[^}]*MHelpTiles[^}]*\} from 'foundation-ui\/vue'/)
+   assert.ok(page.indexOf('<MHelpTiles') < page.indexOf('<MItem action icon="info"'), 'the tiles come before the list')
    assert.ok(!/<MFeedbackRow/.test(page), 'one entry for 反馈 on the page: the tile (it opens the same form)')
    assert.ok(!/health_and_safety|icon="download"/.test(page), 'the rows the tiles stand for are gone from the list')
    const side = read('./SidebarMenu.vue')
@@ -2769,7 +2796,7 @@ index 268c952..14af089 100644
    assert.match(side, /<MErrorHost :locale="locale"/, 'the form has a host in this window, so the row is always shown')
  })
  
-@@ -22,38 +22,20 @@ test('面板设置 has no account row any more: the report goes straight to the
+@@ -22,38 +27,20 @@ test('面板设置 has no account row any more: the report goes straight to the
    assert.ok(!/MFeedbackAccount/.test(page))
  })
  
@@ -3034,10 +3061,10 @@ index 647327d..97525f6 100644
              <MItem v-for="c in COLORS" :key="c.key" :icon="c.icon" :title="r[c.label]" :value="'#' + config[c.key]">
                <template #trail><label class="m-rtss__color"><span :style="{ background: '#' + config[c.key] }" /><input type="color" :value="'#' + config[c.key]" :aria-label="r[c.label]" @change="config[c.key] = $event.target.value.slice(1).toUpperCase()" /></label></template>
 diff --git a/src/renderer/components/m3e/aboutChannel.test.js b/src/renderer/components/m3e/aboutChannel.test.js
-index 9a9b931..ac596ab 100644
+index 9a9b931..917763d 100644
 --- a/src/renderer/components/m3e/aboutChannel.test.js
 +++ b/src/renderer/components/m3e/aboutChannel.test.js
-@@ -4,14 +4,45 @@ import { readFileSync } from 'node:fs'
+@@ -4,14 +4,48 @@ import { readFileSync } from 'node:fs'
  
  const read = (name) => readFileSync(new URL(name, import.meta.url), 'utf8')
  
@@ -3055,8 +3082,11 @@ index 9a9b931..ac596ab 100644
 +  assert.doesNotMatch(read('./AboutPage.vue'), /:update-channel=|@channel-change=/)
 +  assert.doesNotMatch(read('../SidebarMenu.vue'), /@channel-change=/)
 +  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
-+  assert.match(about, /Parche de EternalReSunshine 1\.1\.0/)
++  assert.match(about, /Parche de EternalReSunshine 1\.1\.1/)
 +  assert.match(about, /Foundation Sunshine .*6b66314222be/)
++  assert.match(about, /T.developers/)
++  assert.match(about, /T.contributorsAll.*open\(CONTRIBUTORS_URL\)/)
++  assert.doesNotMatch(about, /shownContributors|m-about__grid|T.contributorsLine|'qq'|'issues'/)
 +  assert.doesNotMatch(about, /<MSplitButton|<MSeg /)
 +})
 +
@@ -3129,7 +3159,7 @@ index 964c5fb..112d308 100644
  
  export function getApiType(providerValue) {
 diff --git a/src/renderer/composables/backFirstLevel.test.js b/src/renderer/composables/backFirstLevel.test.js
-index 0e72789..488246a 100644
+index 0e72789..9add4d9 100644
 --- a/src/renderer/composables/backFirstLevel.test.js
 +++ b/src/renderer/composables/backFirstLevel.test.js
 @@ -6,7 +6,7 @@ import { readFileSync } from 'node:fs'
@@ -3137,7 +3167,7 @@ index 0e72789..488246a 100644
  const read = (p) => readFileSync(new URL(p, import.meta.url), 'utf8')
  const router = read('./useRouter.js')
 -const PUSHED = ['ABOUT', 'ANNOUNCEMENTS', 'LATENCY_CLOCK', 'STREAM_TIMER', 'TEST_TOOLS', 'WELCOME']
-+const PUSHED = ['ABOUT', 'LATENCY_CLOCK', 'STREAM_TIMER', 'TEST_TOOLS', 'WELCOME']
++const PUSHED = ['ABOUT', 'LATENCY_CLOCK', 'STREAM_TIMER', 'TEST_TOOLS', 'WEB_DOWNLOADS', 'WELCOME']
  
  test('only pages opened over another page are pushed (they alone show Back beside a list)', () => {
    const pages = router.slice(router.indexOf('export const PAGES = {'), router.indexOf('export const RAILS'))
@@ -3185,7 +3215,7 @@ index 63e059c..8bca9f8 100644
  
  test('构建与组件: the panel asks the inventory of everything installed, and a failing command leaves the table to the panel row', async () => {
 diff --git a/src/renderer/composables/panelNav.js b/src/renderer/composables/panelNav.js
-index 4b93c23..46a4248 100644
+index 4b93c23..2b4ec23 100644
 --- a/src/renderer/composables/panelNav.js
 +++ b/src/renderer/composables/panelNav.js
 @@ -6,7 +6,7 @@ import { ROUTES, RAILS } from './useRouter.js'
@@ -3206,7 +3236,15 @@ index 4b93c23..46a4248 100644
    [ROUTES.LIVE_SESSION]: 'session', [ROUTES.RTSS]: 'rtss', [ROUTES.SUNSHINE_SERVICE]: 'service',
    [ROUTES.CFG_APPEARANCE]: 'appearance-theme', [ROUTES.CFG_FROST]: 'appearance-frost', [ROUTES.CFG_OVERVIEW]: 'appearance-home', [ROUTES.CFG_TRAY]: 'appearance-tray',
  }
-@@ -96,14 +96,13 @@ export function pageItems(t, rail, runtime = {}) {
+@@ -51,7 +51,6 @@ export function pageItems(t, rail, runtime = {}) {
+     stream: [
+       { id: ROUTES.WEB_CLIENTS, icon: 'devices', tone: 'tertiary', label: c.stream.clients[0], text: lines.clients },
+       { id: ROUTES.WEB_APPS, icon: 'apps', tone: 'secondary', label: c.stream.apps[0], text: lines.apps },
+-      { id: ROUTES.WEB_DOWNLOADS, icon: 'download', tone: 'success', label: c.stream.downloads[0], text: lines.downloads },
+       { id: ROUTES.LIVE_SESSION, icon: 'cast', tone: 'warn', label: c.live.title, text: lines.session },
+     ],
+     input: [
+@@ -96,14 +95,13 @@ export function pageItems(t, rail, runtime = {}) {
  
  // The bottom bar of a narrow window (the Material navigation bar takes three to five destinations; nine crammed their labels): the overview, the stream,
  // ONE entry for the four settings categories (it opens a list of them), 米塔 AI, and 更多 (panel settings, help and about, search, sponsor).
@@ -3673,7 +3711,7 @@ index 0bb8d9d..4d8a9d3 100644
 +  return { masterEnabled, randomEnabled, randomIntervalSec, jitterPercent, shortcut, resetDefaults, setShortcut }
  }
 diff --git a/src/renderer/composables/useRouter.js b/src/renderer/composables/useRouter.js
-index 517e971..680d127 100644
+index 517e971..0b6c73b 100644
 --- a/src/renderer/composables/useRouter.js
 +++ b/src/renderer/composables/useRouter.js
 @@ -10,7 +10,6 @@ export const ROUTES = {
@@ -3692,6 +3730,15 @@ index 517e971..680d127 100644
    CAT_STREAM: 'cat-stream',
    CAT_INPUT: 'cat-input',
    CAT_AUDIO: 'cat-audio',
+@@ -83,7 +81,7 @@ export const PAGES = {
+   [ROUTES.WEB_STREAM]: { rail: 'overview', list: false },
+   [ROUTES.WEB_CLIENTS]: { rail: 'stream' },
+   [ROUTES.WEB_APPS]: { rail: 'stream' },
+-  [ROUTES.WEB_DOWNLOADS]: { rail: 'stream' },
++  [ROUTES.WEB_DOWNLOADS]: { rail: 'stream', list: false, push: true },
+   [ROUTES.LIVE_SESSION]: { rail: 'stream' },
+   [ROUTES.WEB_CONFIG]: { rail: 'config' },
+   [ROUTES.CFG_APPEARANCE]: { rail: 'appearance' }, // the first page of a rail is the one the rail opens on
 @@ -116,7 +114,6 @@ export const PAGES = {
    [ROUTES.DOCTOR]: { rail: 'system' },
    [ROUTES.RESET]: { rail: 'system' },

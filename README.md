@@ -1,6 +1,11 @@
-# Parche de EternalReSunshine 1.1.0
+# Parche de EternalReSunshine 1.1.1
 
 Este repositorio aplica tres parches al [host original](https://github.com/AlkaidLab/foundation-sunshine/tree/6b66314222bea5d8ac6ed4fbf4adecedde7d1a9d), al [panel Tauri original](https://github.com/AlkaidLab/foundation-panel/tree/46a7339b407842aaffffa24d772335edb8264f41) y a [foundation-ui](https://github.com/AlkaidLab/foundation-ui/tree/b7faf803ba1beed9327bbcf4bbc78f2d80082a41). La interfaz Vue, el servidor C++, los idiomas y el protocolo de streaming provienen de AlkaidLab.
+
+## Cambios de la versión 1.1.1
+
+- Acerca de conserva Desarrolladores y el enlace «Todas las contribuciones». Se retiran la galería de colaboradores y los enlaces a QQ e Incidencias.
+- Ayuda conserva las tarjetas de actualizaciones y diagnóstico. Se eliminan los accesos a descargas de clientes y al sitio oficial, así como la fila de descargas de Transmisión. La instalación desde «Conectar un dispositivo» sigue disponible.
 
 ## Cambios de la versión 1.1.0
 
@@ -19,7 +24,7 @@ Se intentan descargar los controladores públicos al compilar. Si falta alguno, 
 
 ## Actualizaciones y publicación
 
-En **Actions → EternalReSunshine para Windows x64 → Run workflow**, selecciona **main**. La casilla **Publicar EternalReSunshine 1.1.0** está desmarcada de forma predeterminada. Al marcarla, un trabajo separado publica el ZIP verificado y su SHA-256 con la etiqueta estable v1.1.0. El proceso rechaza una etiqueta ya existente. Los envíos a main solo generan el artefacto.
+En **Actions → EternalReSunshine para Windows x64 → Run workflow**, selecciona **main**. La casilla **Publicar EternalReSunshine 1.1.1** está desmarcada de forma predeterminada. Al marcarla, un trabajo separado publica el ZIP verificado y su SHA-256 con la etiqueta estable v1.1.1. El proceso rechaza una etiqueta ya existente. Los envíos a main solo generan el artefacto.
 
 El panel y la web comprueban la versión del parche al solicitarlo en [GitHub Releases](https://github.com/Wildlx3/sunshinev-modificado/releases). Solo se admiten versiones estables de tres números. La API anónima no puede leer un repositorio privado. En ese caso el panel abre Releases en el navegador y la web ofrece el enlace. Inicia sesión con una cuenta que tenga acceso para comparar y descargar el ZIP. La aplicación no guarda credenciales de GitHub ni instala automáticamente paquetes del proyecto base.
 

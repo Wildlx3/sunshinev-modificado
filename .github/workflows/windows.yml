@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       publish_release:
-        description: Publicar EternalReSunshine 1.1.2 como versión estable en GitHub Releases
+        description: Publicar EternalReSunshine 1.1.3 como versión estable en GitHub Releases
         required: false
         default: false
         type: boolean
@@ -11,7 +11,7 @@ on:
     branches: [main]
     paths: ['*.patch', UPSTREAM, apply.py, '.github/workflows/windows.yml']
 env:
-  PATCH_VERSION: '1.1.2'
+  PATCH_VERSION: '1.1.3'
 permissions:
   contents: read
 concurrency:

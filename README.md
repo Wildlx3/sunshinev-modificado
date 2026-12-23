@@ -1,10 +1,17 @@
-# Parche de EternalSunshine 1.0.0
+# Parche de EternalReSunshine 1.1.0
 
 Este repositorio aplica tres parches al [host original](https://github.com/AlkaidLab/foundation-sunshine/tree/6b66314222bea5d8ac6ed4fbf4adecedde7d1a9d), al [panel Tauri original](https://github.com/AlkaidLab/foundation-panel/tree/46a7339b407842aaffffa24d772335edb8264f41) y a [foundation-ui](https://github.com/AlkaidLab/foundation-ui/tree/b7faf803ba1beed9327bbcf4bbc78f2d80082a41). La interfaz Vue, el servidor C++, los idiomas y el protocolo de streaming provienen de AlkaidLab.
 
+## Cambios de la versión 1.1.0
+
+- EternalReSunshine conserva los ejecutables, el servicio y las rutas de configuración de Sunshine. Se mantienen los créditos y la identificación de la base original.
+- En **Acerca de**, **Proyecto original** consulta solo al pulsar la última versión estable de AlkaidLab en GitHub y la compara con la base 2026.1222.211102. Es una consulta informativa. **Parche** consulta las versiones estables de este repositorio por separado.
+- El parche de traducción en `src/locale/eternalEs.js` forma parte de `foundation-ui.patch` y amplía el español de Acerca de, la barra superior, la búsqueda y la vinculación. Otras pantallas pueden conservar textos en inglés.
+- Se retiran Mita AI, las acciones de análisis de registros con IA, la observación de escritorio, el acceso al texto seleccionado y las tarjetas Sitio y Bilibili. Se conserva el diagnóstico local. La mascota se puede abrir desde la bandeja. Sus frases y el atajo global se desactivan por defecto. Las preferencias explícitas anteriores se respetan, salvo la observación de escritorio, que ya no está disponible.
+
 ## Compilar en Windows x64
 
-En **Actions → Sunshine privado para Windows x64 → Run workflow**, elige main. También se ejecuta al cambiar parches o la revisión base. Una ejecución correcta guarda **Sunshine-privado-Windows-x64** en Artifacts. Extrae Sunshine.zip en una carpeta nueva, inicia sunshine.exe y abre [el panel web](https://localhost:47990) si usas el puerto predeterminado. No mezcles el ZIP con una instalación anterior ni ejecutes dos hosts a la vez.
+En **Actions → EternalReSunshine para Windows x64 → Run workflow**, elige main. También se ejecuta al cambiar parches o la revisión base. Una ejecución correcta guarda **EternalReSunshine-Windows-x64** en Artifacts. Extrae Sunshine.zip en una carpeta nueva, inicia sunshine.exe y abre [el panel web](https://localhost:47990) si usas el puerto predeterminado. No mezcles el ZIP con una instalación anterior ni ejecutes dos hosts a la vez.
 
 El flujo compila el panel de escritorio en Rust y Vue con la revisión que el host fija en su submódulo. El ZIP debe contener `assets/gui/sunshine-gui.exe`, `assets/gui/alkaidlab-plugin-stylus.dll` y la web. Se usa la bandeja Tauri. El flujo falla si falta el panel local. La descarga de un panel precompilado está deshabilitada.
 
@@ -12,7 +19,7 @@ Se intentan descargar los controladores públicos al compilar. Si falta alguno, 
 
 ## Actualizaciones y publicación
 
-En **Actions → Sunshine privado para Windows x64 → Run workflow**, selecciona **main**. La casilla **Publicar EternalSunshine 1.0.0** está desmarcada de forma predeterminada. Al marcarla, un trabajo separado publica el ZIP verificado y su SHA-256 con la etiqueta estable v1.0.0. El proceso rechaza una etiqueta ya existente. Los envíos a main solo generan el artefacto.
+En **Actions → EternalReSunshine para Windows x64 → Run workflow**, selecciona **main**. La casilla **Publicar EternalReSunshine 1.1.0** está desmarcada de forma predeterminada. Al marcarla, un trabajo separado publica el ZIP verificado y su SHA-256 con la etiqueta estable v1.1.0. El proceso rechaza una etiqueta ya existente. Los envíos a main solo generan el artefacto.
 
 El panel y la web comprueban la versión del parche al solicitarlo en [GitHub Releases](https://github.com/Wildlx3/sunshinev-modificado/releases). Solo se admiten versiones estables de tres números. La API anónima no puede leer un repositorio privado. En ese caso el panel abre Releases en el navegador y la web ofrece el enlace. Inicia sesión con una cuenta que tenga acceso para comparar y descargar el ZIP. La aplicación no guarda credenciales de GitHub ni instala automáticamente paquetes del proyecto base.
 
@@ -41,7 +48,7 @@ network_external_check = disabled
 stun_servers = none
 ```
 
-Se conservan los registros locales, el descubrimiento de red, la vinculación y las funciones que necesitan Internet al usarlas, como las descargas de clientes, los enlaces, las portadas, las integraciones de IA y los webhooks configurados. El parche no aplica un cortafuegos ni limita las conexiones a LAN o Tailscale. No elimina archivos de diagnósticos anteriores.
+Se conservan los registros locales, el descubrimiento de red, la vinculación y las funciones que necesitan Internet al usarlas, como las descargas de clientes, los enlaces, las portadas y los webhooks configurados. El parche no aplica un cortafuegos ni limita las conexiones a LAN o Tailscale. No elimina archivos de diagnósticos anteriores.
 
 ## Reproducir y mantener
 

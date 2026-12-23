@@ -1,8 +1,217 @@
+diff --git a/src/about/data.js b/src/about/data.js
+index 05c670d..2857121 100644
+--- a/src/about/data.js
++++ b/src/about/data.js
+@@ -1,7 +1,7 @@
+ // Facts of the about page. Every link is one of the host repository's own: README.md and the Web UI's config/resources.js
+ // (a test in the Web UI compares them). Nothing here is invented: a person is on the page because the README names them.
+ 
+-export const PRODUCT = Object.freeze({ name: 'Foundation Sunshine', repo: 'https://github.com/AlkaidLab/foundation-sunshine' })
++export const PRODUCT = Object.freeze({ name: 'EternalReSunshine', repo: 'https://github.com/AlkaidLab/foundation-sunshine' })
+ 
+ const REPO = PRODUCT.repo
+ 
+diff --git a/src/about/originalRelease.js b/src/about/originalRelease.js
+new file mode 100644
+index 0000000..71cb5d3
+--- /dev/null
++++ b/src/about/originalRelease.js
+@@ -0,0 +1,20 @@
++// The pinned host uses YEAR.MMDD.HHMMSS, followed by optional commit and edition fields.
++// Compare the numeric build, never the patch's semantic version or the local rebuild time.
++export const BASE_VERSION = '2026.1222.211102'
++
++function dateVersion(tag) {
++  const match = /^v?(\d{4})\.(\d{1,4})\.(\d{1,6})(?:\.|$)/i.exec(tag)
++  if (!match) throw new Error('Unknown Foundation version')
++  return Number(match[1]) * 1e10 + Number(match[2]) * 1e6 + Number(match[3])
++}
++
++export async function checkOriginal(request = fetch) {
++  const response = await request('https://api.github.com/repos/AlkaidLab/foundation-sunshine/releases/latest', {
++    credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store', signal: AbortSignal.timeout(12000),
++  })
++  if (!response.ok) throw new Error('GitHub ' + response.status)
++  const release = await response.json()
++  if (release.draft !== false || release.prerelease !== false) throw new Error('Not stable')
++  const tag = release.tag_name
++  return { tag, newer: dateVersion(tag) > dateVersion(BASE_VERSION) }
++}
+diff --git a/src/about/texts.js b/src/about/texts.js
+index ea18f5e..3ed311d 100644
+--- a/src/about/texts.js
++++ b/src/about/texts.js
+@@ -1,8 +1,9 @@
++import { aboutEs } from '../locale/eternalEs.js'
+ import { canonicalLocale } from '../locale/texts/resolve.js'
+ // Text of the about page: Chinese and English, every other language falls back to English. A product may override single entries.
+ 
+ const EN = {
+-  title: 'About', slogan: 'Game streaming, more elegantly', version: 'Version', channel: 'Channel', built: 'Built',
++  title: 'About', original: 'Original project', patch: 'Patch', slogan: 'Game streaming, more elegantly', version: 'Version', channel: 'Channel', built: 'Built',
+   stable: 'Stable', prerelease: 'Pre-release', copy: 'Copy version', copied: 'Copied',
+   check: 'Check for updates', checking: 'Checking…', latest: 'Up to date', failed: 'Check failed, try again', available: 'Update available',
+   projectTitle: 'Project', site: 'Website', bilibili: 'Bilibili', docs: 'Documentation', github: 'GitHub', changelog: 'Changelog', license: 'Licence', qq: 'QQ group', issues: 'Report an issue',
+@@ -21,7 +22,7 @@ const EN = {
+   buildChannels: { stable: 'Stable', beta: 'Pre-release', dev: 'Development', local: 'Local build' }, buildPackages: { installer: 'Installer', portable: 'Portable' }, buildBuilders: { ci: 'CI', local: 'This computer' },
+   updateChannel: 'Update channel', channelNote: 'Pre-releases bring new features sooner and can be less stable.', channelFailed: 'The update channel was not saved. Try again.',
+   viviFound: 'You found the whole team!', friendsLabel: 'Pixel friends of the team', friendClose: 'Close',
+-  viviLines: ['Have fun today!', 'Less latency, more joy.', 'Stuck? Ask Mita AI.', 'Take a break, your eyes count too.', 'I am right here.', 'One more round?'],
++  viviLines: ['Have fun today!', 'Less latency, more joy.', 'Take a break, your eyes count too.', 'I am right here.', 'One more round?'],
+ }
+ const ZH = {
+   title: '关于', slogan: '让游戏串流更优雅', version: '版本', channel: '通道', built: '构建',
+@@ -43,7 +44,7 @@ const ZH = {
+   buildChannels: { stable: '正式版', beta: '测试版', dev: '开发版', local: '本地构建' }, buildPackages: { installer: '安装版', portable: '便携版' }, buildBuilders: { ci: 'CI', local: '本机' },
+   updateChannel: '更新通道', channelNote: '测试版更早带来新功能，也可能不稳定。', channelFailed: '更新通道没有保存，请重试。',
+   viviFound: '你找到大家啦！', friendsLabel: '开发团队的像素小伙伴', friendClose: '关闭',
+-  viviLines: ['今天也要玩得开心！', '延迟低一点，快乐多一点。', '卡住了？问问米塔 AI。', '休息一下，眼睛也要保养。', '我一直在这儿呢。', '再来一局？'],
++  viviLines: ['今天也要玩得开心！', '延迟低一点，快乐多一点。', '休息一下，眼睛也要保养。', '我一直在这儿呢。', '再来一局？'],
+ }
+ const merge = (base, extra) => (extra ? { ...base, ...extra } : base)
+ 
+@@ -51,7 +52,7 @@ const BRAND = {
+   zh_TW: { site: '官網', bilibili: 'B 站' },
+   de: { site: 'Webseite', bilibili: 'Bilibili' },
+   fr: { site: 'Site', bilibili: 'Bilibili' },
+-  es: { site: 'Sitio', bilibili: 'Bilibili' },
++  es: aboutEs,
+   it: { site: 'Sito', bilibili: 'Bilibili' },
+   ja: { site: '公式サイト', bilibili: 'Bilibili' },
+   ko: { site: '웹사이트', bilibili: 'Bilibili' },
+diff --git a/src/clients/recommend.js b/src/clients/recommend.js
+index 2c202c0..ac56acd 100644
+--- a/src/clients/recommend.js
++++ b/src/clients/recommend.js
+@@ -1,3 +1,4 @@
++import { connectEs } from '../locale/eternalEs.js'
+ import { canonicalLocale } from '../locale/texts/resolve.js'
+ // One recommendation per operating system: the first client of that system's list (the team's clients come first), with the one line why, the other clients behind it, and
+ // whether the client reads the pairing QR of the host. The wording of the lists lives in connectTexts.
+@@ -322,6 +323,7 @@ const CARD = {
+ export const connectTexts = (locale = 'en') => {
+   const code = canonicalLocale(locale)
+   const base = code === 'zh' || code === 'zh_TW' ? ZH : EN
++  if (code === 'es') return { ...base, ...CARD.es, ...connectEs }
+   const extra = CARD[code]
+   if (!extra) return base
+   return { ...base, ...extra }
+diff --git a/src/locale/eternalEs.js b/src/locale/eternalEs.js
+new file mode 100644
+index 0000000..fb7245b
+--- /dev/null
++++ b/src/locale/eternalEs.js
+@@ -0,0 +1,72 @@
++// Spanish additions for shared desktop and web components.
++export const aboutEs = {
++  title: 'Acerca de', slogan: 'Parche de Eternal', original: 'Proyecto original', patch: 'Parche',
++  version: 'Versión', channel: 'Canal', built: 'Compilado el', stable: 'Estable', prerelease: 'Preliminar',
++  copy: 'Copiar versión', copied: 'Copiado', check: 'Buscar actualizaciones', checking: 'Comprobando…',
++  latest: 'Al día', failed: 'Error al consultar. Reintentar', available: 'Nueva versión',
++  projectTitle: 'Proyecto', docs: 'Documentación', changelog: 'Historial de cambios', license: 'Licencia',
++  qq: 'Grupo de QQ', issues: 'Incidencias', developers: 'Desarrolladores', teamRole: 'Equipo de desarrollo de AlkaidLab',
++  commits: '{n} cambios', projects: 'Proyectos', contributors: 'Colaboradores', contributorsAll: 'Todas las contribuciones',
++  contributorsLine: '{n} personas de Foundation y Sunshine', thanks: 'Código abierto', thanksUpstream: 'Basado en Sunshine',
++  thirdParty: 'Licencias de terceros', share: 'Compartir', shareText: 'EternalReSunshine · Parche de Eternal', shareCopied: 'Enlace copiado',
++  dismiss: 'Cerrar', open: 'Abrir', less: 'Ver menos', freeTitle: 'Gratis y de código abierto',
++  freeText: 'No se autoriza su venta. Si pagaste por este programa, solicita un reembolso.',
++  viviSlogan: 'Vivi cuida cada fotograma', viviLabel: 'Saludar a Vivi', versionUnknown: 'Sin datos',
++  founder: 'Fundador', follow: 'Seguir en GitHub', credits: 'Créditos', creditsTeam: 'Equipo',
++  creditsUpstream: 'Basado en', creditsFonts: 'Fuentes (SIL Open Font License 1.1)', creditsContributors: 'Colaboradores',
++  creditsEnd: 'Gracias a quienes usan EternalReSunshine.', creditsPause: 'Pausar', creditsPlay: 'Reproducir',
++  buildDetails: 'Detalles de compilación', buildCommit: 'Revisión', buildDirty: 'Cambios sin confirmar',
++  buildTime: 'Compilado el', buildBranch: 'Rama', buildVariant: 'Variante', buildPackage: 'Paquete', buildBuilder: 'Compilado por',
++  copyCommit: 'Copiar revisión', buildChannels: { stable: 'Estable', beta: 'Preliminar', dev: 'Desarrollo', local: 'Compilación local' },
++  buildPackages: { installer: 'Instalador', portable: 'Portátil' }, buildBuilders: { ci: 'CI', local: 'Este equipo' },
++  updateChannel: 'Canal de actualizaciones', viviFound: '¡Encontraste al equipo!', friendsLabel: 'Amigos del equipo',
++  friendClose: 'Cerrar', viviLines: ['¡Que te diviertas!', 'Menos latencia, más diversión.', 'Descansa la vista de vez en cuando.', '¿Otra partida?'],
++}
++
++export const captionEs = {
++  test: 'Beta', unknown: 'Desconocido', copyHint: 'Copiar versión y compilación', copied: 'Copiado',
++  copiedNote: 'Versión y compilación copiadas', copyFailed: 'No se pudo copiar', updateAvailable: 'Actualización disponible',
++  updateTip: 'Versión {version} disponible. Ver actualizaciones', open: 'Actualizaciones', more: 'Más', back: 'Volver',
++  backTo: 'Volver a {page}', backNowhere: 'No hay páginas anteriores', chipBack: 'Volver a {page}', here: 'la página anterior',
++  channel: 'Canal', commit: 'Revisión', branch: 'Rama', built: 'Compilado el', package: 'Paquete', os: 'Sistema',
++  dirty: 'Cambios sin confirmar', channels: aboutEs.buildChannels, packages: aboutEs.buildPackages,
++  backVariant: 'Botón Volver', backVariantA: 'A · En la barra de título', backVariantB: 'B · Al inicio de la página', backVariantC: 'C · Ambos',
++}
++
++export const searchEs = {
++  placeholder: 'Buscar ajustes, páginas y acciones…', open: 'Buscar', close: 'Cerrar búsqueda', clear: 'Borrar', back: 'Volver',
++  types: { setting: 'Ajustes', page: 'Páginas', action: 'Acciones', client: 'Clientes', app: 'Aplicaciones', tile: 'Tarjetas' },
++  openSetting: 'Abrir ajuste', quickActions: 'Acciones rápidas', recentSearches: 'Búsquedas recientes', recentSettings: 'Ajustes recientes',
++  clearAll: 'Borrar todo', remove: 'Quitar', noResults: 'Sin resultados para «{q}»', didYouMean: 'Quizá quisiste decir',
++  noResultsHint: 'Prueba con el nombre en inglés o la clave de configuración', more: '{n} más', addToHome: 'Añadir al resumen',
++  pin: 'Fijar al resumen', pinned: 'Fijado', unpinHint: 'Haz clic para desfijar', run: 'Ejecutar', confirm: 'Aceptar', cancel: 'Cancelar',
++  confirmTitle: '¿Ejecutar «{title}»?', results: '{n} resultados', noneYet: 'Escribe el nombre de un ajuste, página o acción',
++}
++
++export const actionNames = {
++  restart: 'Reiniciar EternalReSunshine', userMode: 'Iniciar en modo de usuario', restartDriver: 'Reiniciar el controlador gráfico',
++  connect: 'Conectar un dispositivo', download: 'Descargar un cliente', pair: 'Emparejar un cliente', exportDiag: 'Exportar diagnóstico',
++  checkUpdate: 'Buscar actualizaciones del parche', logs: 'Ver registro', doctor: 'Ejecutar diagnóstico', addApp: 'Añadir aplicación',
++  scanGames: 'Buscar juegos', stopApp: 'Cerrar la aplicación activa', resetSettings: 'Restablecer los ajustes',
++  resetDisplay: 'Restablecer la configuración de pantallas', setupGuide: 'Abrir el asistente de configuración',
++}
++
++export const connectEs = {
++  title: 'Conectar un dispositivo', tabs: { pair: 'Emparejar', install: 'Instalar un cliente' },
++  official: 'Recomendado', officialShort: 'Oficial', recommendedPartner: 'Recomendado', maintained: 'Mantenido por AlkaidLab',
++  others: 'Otros clientes', partners: 'Clientes asociados', partner: 'Asociado', download: 'Descargar', releases: 'Versiones',
++  scanInstall: 'Escanea para instalar', scanPair: 'Escanea con el cliente', pinLine: 'O pulsa «Añadir equipo» en el cliente e introduce los cuatro dígitos',
++  pinLead: 'Pulsa «Añadir equipo» en el cliente e introduce los cuatro dígitos', pinOnly: 'Este cliente se empareja con un PIN',
++  pairGo: 'Emparejar', deviceName: 'Nombre del dispositivo', deviceNameHint: 'Por ejemplo, S26 Ultra', copyLink: 'Copiar enlace',
++  switchTo: 'Cambiar a {os}', more: 'Más', copyCnb: 'Copiar enlace de CNB', copyGithub: 'Copiar enlace de GitHub', share: 'Compartir',
++  shareScan: 'Escanea con otro dispositivo para descargar', shareSystem: 'Compartir…', releasesPage: 'Versiones',
++  pendingTitle: '«{name}» quiere emparejarse', pendingHint: 'Introduce el PIN del cliente', pendingLeft: 'Tiempo restante', reject: 'Rechazar',
++  noClient: '¿Aún no tienes un cliente?', pinSent: 'Solicitud enviada', pinFailed: 'No se pudo emparejar. Revisa el PIN',
++  pinIncorrect: 'PIN incorrecto', pinTimeout: 'Se agotó el tiempo de espera. Revisa la red y vuelve a intentarlo.',
++  pinNetwork: 'Comprueba que EternalReSunshine esté en ejecución.', pinNotReady: 'Espera a que se inicie el servicio.',
++  paired: '{n} emparejados', latest: 'Última versión · {name}', none: 'Sin clientes', expired: 'El código caducó',
++  refresh: 'Nuevo código', done: 'Emparejado', steps: ['Sistema', 'Instalar', 'Emparejar', 'Listo'], next: 'Continuar', back: 'Volver',
++  installed: 'Ya lo instalé', finish: 'Listo', dismiss: 'Cerrar', journey: 'Conectar un dispositivo nuevo', pairedNow: 'Se emparejó {name}',
++  pairedMany: 'Tu dispositivo está conectado', stepDevice: '¿Qué sistema usa el dispositivo?', stepInstall: 'Instala el cliente oficial',
++  stepPair: 'Emparejar', files: 'Descargas', allFiles: 'Archivos y sumas de verificación', recommendedTag: 'Recomendado',
++}
+diff --git a/src/nav/captionTexts.js b/src/nav/captionTexts.js
+index 39e63ec..ce34c35 100644
+--- a/src/nav/captionTexts.js
++++ b/src/nav/captionTexts.js
+@@ -1,3 +1,4 @@
++import { captionEs } from '../locale/eternalEs.js'
+ // Text of the version in the caption bar, the update line, and the global back (button and chip): Chinese and English, every other language falls back to English.
+ const EN = {
+   test: 'Beta', unknown: 'unknown', copyHint: 'Click to copy the version and build for a bug report', copied: 'Copied', copiedNote: 'Version and build copied', copyFailed: 'Could not copy',
+@@ -17,6 +18,6 @@ const ZH = {
+ }
+ export function captionTexts(locale = 'en', overrides = null) {
+   const zh = String(locale || '').toLowerCase().startsWith('zh')
+-  return { ...(zh ? ZH : EN), ...(overrides || {}) }
++  return { ...(zh ? ZH : /^es/i.test(locale) ? captionEs : EN), ...(overrides || {}) }
+ }
+ export const fill = (text, values) => String(text).replace(/\{(\w+)\}/g, (_, k) => (values && values[k] != null ? values[k] : ''))
 diff --git a/src/search/texts.js b/src/search/texts.js
-index 9999fc2..fab5a2a 100644
+index 9999fc2..747c776 100644
 --- a/src/search/texts.js
 +++ b/src/search/texts.js
-@@ -75,7 +75,6 @@ export const ACTION_DEFS = Object.freeze([
+@@ -1,3 +1,4 @@
++import { searchEs, actionNames } from '../locale/eternalEs.js'
+ import { pinSpecForAction } from '../pins/registry.js'
+ import { RESET_KEYWORDS } from '../reset/texts.js'
+ // The words of the unified search, in the two languages of the products.
+@@ -57,7 +58,9 @@ const EN = {
+     openDesktop: { title: 'Open Big Screen', keywords: 'big screen bigscreen couch tv gamepad controller fullscreen 10-foot foundation desktop 大屏 大屏幕 沙发 电视 手柄 全屏' },
+   },
+ }
+-export const searchTexts = (locale = 'en') => (/^zh/i.test(String(locale)) ? ZH : EN)
++const ES = { ...EN, ...searchEs, actions: Object.fromEntries(Object.entries(EN.actions).map(([key, action]) =>
++  [key, { ...action, title: actionNames[key] || action.title }])) }
++export const searchTexts = (locale = 'en') => (/^zh/i.test(String(locale)) ? ZH : /^es/i.test(locale) ? ES : EN)
+ 
+ /** The other language's action wording, so that English finds a Chinese interface's action and the other way round. */
+ export const altActionTexts = (locale = 'en') => (/^zh/i.test(String(locale)) ? EN : ZH)
+@@ -75,7 +78,6 @@ export const ACTION_DEFS = Object.freeze([
    { id: 'checkUpdate', icon: 'refresh', tier: 1 },
    { id: 'logs', icon: 'terminal', tier: 1 },
    { id: 'doctor', icon: 'health_and_safety', tier: 1 },
@@ -111,18 +320,21 @@ index ec75b1f..2d025a8 100644
    divider, { t: 'support' },
  ]
 diff --git a/src/vue/MAbout.vue b/src/vue/MAbout.vue
-index 8c3ca1c..96ce24c 100644
+index 8c3ca1c..d86f051 100644
 --- a/src/vue/MAbout.vue
 +++ b/src/vue/MAbout.vue
-@@ -23,7 +23,6 @@ import { announcementTexts } from './announcementTexts.js'
+@@ -23,8 +23,8 @@ import { announcementTexts } from './announcementTexts.js'
  import { useDeveloperMode } from './useDeveloperMode.js'
  import { useCommunityLinks } from './useCommunityLinks.js'
  import MGithubMark from './MGithubMark.vue'
 -import { starTargets } from './starCard.js'
- import { BILIBILI, CONTRIBUTORS, CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
+-import { BILIBILI, CONTRIBUTORS, CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
++import { BASE_VERSION, checkOriginal } from '../about/originalRelease.js'
++import { CONTRIBUTORS, CONTRIBUTORS_URL, CREDITS_TAPS, CREDITS_WINDOW_MS, FOUNDER, NOTICE_URL, PRODUCT, PROJECT_LINKS, TEAM, TEAM_SPONSORS, THANKS, VIVI_TAPS, buildDateOf, linkDetail, resolveLink, tapCounter, versionSubline, versionText, LONG_PRESS_MS, buildChannelLabel, buildRows, buildTimeLocal, normalizeBuild } from '../about/index.js'
  import { avatarImage, avatarUrl } from '../about/avatars.js'
  import { fillText } from './guideTexts.js'
-@@ -86,7 +85,6 @@ watch(creditsOpen, (on, was) => { if (was && !on) friends.value = true })
+ import MMascot from './MMascot.vue'
+@@ -86,7 +86,6 @@ watch(creditsOpen, (on, was) => { if (was && !on) friends.value = true })
  // until the look is chosen, a person at the comparison can set `foundation.about.variant` (a | b | c) in the local storage
  const pref = () => { try { return localStorage.getItem('foundation.about.variant') || '' } catch { return '' } }
  const look = computed(() => ['a', 'b', 'c'].find((v) => v === (props.variant || pref())) || 'a')
@@ -130,7 +342,7 @@ index 8c3ca1c..96ce24c 100644
  const T = computed(() => aboutTexts(props.locale, props.texts))
  // the second line of the 版本 row: the version, then the channel and the build date (the stamp the version carries), when there are any
  const versionLine = computed(() => versionSubline({ version: shownVersion.value || T.value.versionUnknown, channel: channelLabel.value, built: built.value && `${T.value.built} ${built.value}` }))
-@@ -114,8 +112,7 @@ const built = computed(() => {
+@@ -114,8 +113,7 @@ const built = computed(() => {
  // 构建详情: what the build recorded; the summary line is the short commit and the package
  const buildList = computed(() => buildRows(props.build, T.value))
  const buildSummary = computed(() => [identity.value?.commitShort, T.value.buildPackages?.[identity.value?.package]].filter(Boolean).join(' · '))
@@ -140,34 +352,86 @@ index 8c3ca1c..96ce24c 100644
  const shownVersion = computed(() => String(props.version || '').replace(/^[vV](?=\d)/, ''))
  
  const copied = ref('')
-@@ -207,10 +204,15 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
+@@ -164,13 +162,20 @@ const shownContributors = computed(() => (allFaces.value ? CONTRIBUTORS : CONTRI
+ // the QQ group and the documentation come from the community file when it is published (bundled README values until then, offline, or when it does not validate)
+ const community = useCommunityLinks({ locale: toRef(props, 'locale') })
+ const linkGroups = computed(() => [['docs', 'changelog'], ['github', 'issues', 'qq']].map((ids) => ids.map((id) => community.links.value.find((l) => l.id === id)).filter(Boolean)))
+-// 官网 and B 站: two cards under the top area, the doors to the project outside GitHub. The site follows the interface language (.cn for Chinese) and the community file; the channel is one address.
+-const brandCards = computed(() => {
+-  const site = community.links.value.find((l) => l.id === 'site')
+-  return [
+-    ...(site ? [{ id: 'site', icon: site.icon, title: T.value.site, detail: linkDetail(site, props.locale), url: resolveLink(site, props.locale) }] : []),
+-    { id: 'bilibili', icon: BILIBILI.icon, title: T.value.bilibili, detail: BILIBILI.host, url: BILIBILI.url },
+-  ]
++const original = ref({ state: 'idle' })
++async function checkFoundation() {
++  if (original.value.state === 'checking') return
++  original.value = { state: 'checking' }
++  try {
++    const { newer, tag } = await checkOriginal()
++    original.value = { state: newer ? 'available' : 'latest', tag }
++  } catch {
++    original.value = { state: 'failed' }
++  }
++}
++const originalLabel = computed(() => {
++  const { state, tag } = original.value
++  return state === 'idle' ? T.value.check : [T.value[state], tag].filter(Boolean).join(' · ')
+ })
+ const linkText = (id) => T.value[id === 'license' ? 'license' : id] || id
+ const open = (url) => emit('open', url)
+@@ -207,37 +212,33 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
  
  <template>
    <MPage :title="T.title" class="m-about" :class="{ 'm-about--friends': friends }" :updated="update.checkedAt || 0" :refreshing="update.state === 'checking'" refreshable :locale="locale" @refresh="emit('check')">
 +    <MSection>
 +      <MGroup>
-+        <MItem icon="verified" title="Parche de EternalSunshine 1.0.0" :text="'Foundation Sunshine ' + (build?.version || (version && version !== '1.0.0' ? version : '2026.1222')) + ' · 6b66314222be'" />
-+        <MItem action icon="open_in_new" title="GitHub Releases · EternalSunshine" text="Wildlx3/sunshinev-modificado" @click="open('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
++        <MItem icon="verified" title="Parche de EternalReSunshine 1.1.0" :text="'Foundation Sunshine ' + BASE_VERSION + ' · 6b66314222be'" />
++        <MItem action icon="open_in_new" title="GitHub Releases · EternalReSunshine" text="Wildlx3/sunshinev-modificado" @click="open('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +      </MGroup>
 +    </MSection>
      <!-- the top area: one component, three looks (`variant`) -->
-     <MProductHero v-if="look === 'a'" :slogan="T.slogan">
+-    <MProductHero v-if="look === 'a'" :slogan="T.slogan">
 -      <MSplitButton v-if="updateChannel" :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :busy="update.state === 'checking'" :label="updateLabel" :menu-label="T.updateChannel" :items="channelOptions.map((o) => ({ id: o.value, label: o.label, selected: o.value === updateChannel }))" @click="onUpdate" @select="(item) => emit('channel-change', item.id)" />
 -      <MButton v-else :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ updateLabel }}</MButton>
-+      <MButton :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ updateLabel }}</MButton>
++    <MProductHero v-if="look === 'a'" title="Foundation Sunshine + EternalReSunshine" slogan="Parche de Eternal">
++      <MButton variant="tonal" icon="refresh" :loading="original.state === 'checking'" @click="checkFoundation">{{ T.original }} · {{ originalLabel }}</MButton>
++      <MButton :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ T.patch }} · {{ updateLabel }}</MButton>
      </MProductHero>
-     <section v-else class="m-about__top" :class="`m-about__top--${look}`" aria-label="Foundation Sunshine">
+-    <section v-else class="m-about__top" :class="`m-about__top--${look}`" aria-label="Foundation Sunshine">
++    <section v-else class="m-about__top" :class="`m-about__top--${look}`" aria-label="Foundation Sunshine + EternalReSunshine">
        <picture v-if="look === 'b'" class="m-about__banner">
-@@ -223,8 +225,7 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
-           <p class="m-about__slogan">{{ T.slogan }}</p>
-         </template>
+         <img class="m-about__banner-light" :src="HERO.light" alt="Foundation Sunshine" width="2172" height="336" decoding="async" />
+         <img class="m-about__banner-dark" :src="HERO.dark" alt="Foundation Sunshine" width="2171" height="724" decoding="async" />
+       </picture>
+       <div class="m-about__id">
+-        <template v-if="look !== 'b'">
+-          <h2 class="m-about__name">{{ PRODUCT.name }}</h2>
+-          <p class="m-about__slogan">{{ T.slogan }}</p>
+-        </template>
++        <h2 class="m-about__name">Foundation Sunshine + EternalReSunshine</h2>
++        <p class="m-about__slogan">Parche de Eternal</p>
          <div class="m-about__actions">
 -          <MSplitButton v-if="updateChannel" :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :busy="update.state === 'checking'" :label="updateLabel" :menu-label="T.updateChannel" :items="channelOptions.map((o) => ({ id: o.value, label: o.label, selected: o.value === updateChannel }))" @click="onUpdate" @select="(item) => emit('channel-change', item.id)" />
 -          <MButton v-else :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ updateLabel }}</MButton>
-+          <MButton :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ updateLabel }}</MButton>
++          <MButton variant="tonal" icon="refresh" :loading="original.state === 'checking'" @click="checkFoundation">{{ T.original }} · {{ originalLabel }}</MButton>
++          <MButton :variant="update.state === 'available' ? 'filled' : 'tonal'" :icon="update.state === 'available' ? 'system_update_alt' : update.state === 'latest' ? 'check_circle' : 'refresh'" :loading="update.state === 'checking'" @click="onUpdate">{{ T.patch }} · {{ updateLabel }}</MButton>
          </div>
        </div>
        <MMascot v-if="look === 'c'" class="m-about__mascot m-about__mascot--stand" :size="220" />
+     </section>
+ 
+-    <section class="m-about__brand" :aria-label="T.projectTitle">
+-      <button v-for="b in brandCards" :key="b.id" type="button" class="m-about__brandcard" :class="`is-${b.id}`" :data-brand="b.id" @click="open(b.url)">
+-        <span class="m-about__brandico"><MIcon :name="b.icon" fill /></span>
+-        <span class="m-about__brandtext"><strong>{{ b.title }}</strong><small>{{ b.detail }}</small></span>
+-        <MIcon class="m-about__brandgo" name="open_in_new" />
+-      </button>
+-    </section>
+-
+     <!-- 版本, as the About of a phone shows it: one row, the version and its second line (channel and the build date the version carries; a row of
+          its own for either would only repeat the version). Under it, in the same list, 更新通道 when the product lets the person choose it here. Seven quick taps on the row turn developer mode on and open 制作人员; a long press or the
+          button at the end copies the version. The row is a list item of two buttons side by side (never a button inside a button). -->
 @@ -261,10 +262,7 @@ const team = computed(() => TEAM.map((p) => ({ ...p, founder: p.login === FOUNDE
              <template v-for="row in buildList" :key="row.id"><dt>{{ row.label }}</dt><dd :data-build="row.id"><span class="m-about__buildval">{{ row.value }}</span><MIconButton v-if="row.copy" :icon="commitCopied ? 'check_circle' : 'content_copy'" :label="commitCopied ? T.copied : T.copyCommit" @click="copyCommit(row.copy)" /></dd></template>
            </dl>
@@ -211,7 +475,7 @@ index 8c3ca1c..96ce24c 100644
      <!-- the easter egg: 薇薇 centred at the end of the page with her slogan under her; a click gives a speech bubble with one of a few short lines,
           six quick clicks bring the pixel friends -->
 diff --git a/src/vue/MCaptionVersion.vue b/src/vue/MCaptionVersion.vue
-index 9774be2..5b2b723 100644
+index 9774be2..e7d1968 100644
 --- a/src/vue/MCaptionVersion.vue
 +++ b/src/vue/MCaptionVersion.vue
 @@ -20,7 +20,7 @@ const props = defineProps({
@@ -219,7 +483,7 @@ index 9774be2..5b2b723 100644
  const emit = defineEmits(['copied', 'open-update'])
  const T = computed(() => captionTexts(props.locale, props.texts))
 -const view = computed(() => titleVersionView({ version: props.version, build: props.build }))
-+const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.0.0', full: 'EternalSunshine 1.0.0', test: false, testFrom: '' }))
++const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.1.0', full: 'EternalReSunshine 1.1.0', test: false, testFrom: '' }))
  const tip = computed(() => `${titleVersionTip(view.value, T.value)}\n${T.value.copyHint}`)
  const updateShort = computed(() => shortVersion(props.update))
  const updateTip = computed(() => fill(T.value.updateTip, { version: props.update }))
@@ -335,6 +599,29 @@ index 6dc2a5b..1341d6f 100644
            <MItem action icon="folder_zip" :title="T.exportRow" @click="exportOpen = true" />
          </MGroup>
        </MSection>
+diff --git a/src/vue/MDoctor.vue b/src/vue/MDoctor.vue
+index 463da26..c7f1a6b 100644
+--- a/src/vue/MDoctor.vue
++++ b/src/vue/MDoctor.vue
+@@ -204,10 +204,6 @@ async function confirmFix() {
+ 
+ const exportOpen = ref(false)
+ const collectWithDoctor = async () => ({ ...(await props.collect()), doctor: doctorSnapshot(state) })
+-function askAi() {
+-  const text = doctorText(state, { titleOf: (g) => `${titleOf(g)} (${T.value.sources[g.source] || g.source})`, offlineText: T.value.aiOffline, limitText: (limit) => T.value.stream.label[limit], fixAtText: fixAtLine })
+-  emit('ai', { text, prompt: `${T.value.aiPrompt}\n\n${text}`, snapshot: doctorSnapshot(state) })
+-}
+ defineExpose({ run, state })
+ </script>
+ 
+@@ -232,7 +228,6 @@ defineExpose({ run, state })
+         <MButton v-if="phase === 'idle'" size="lg" icon="health_and_safety" class="m-doctor__start" @click="run">{{ T.start }}</MButton>
+         <template v-else>
+           <MButton variant="tonal" icon="folder_zip" @click="exportOpen = true">{{ T.export }}</MButton>
+-          <MButton v-if="!nothing" variant="tonal" icon="smart_toy" @click="askAi">{{ T.ai }}</MButton>
+         </template>
+       </div>
+     </section>
 diff --git a/src/vue/MErrorHost.vue b/src/vue/MErrorHost.vue
 index 436cc52..49ad683 100644
 --- a/src/vue/MErrorHost.vue
@@ -397,7 +684,7 @@ index 436cc52..49ad683 100644
 -  </MDialog>
  </template>
 diff --git a/src/vue/MGuideChannel.vue b/src/vue/MGuideChannel.vue
-index 1a7772e..c38fe37 100644
+index 1a7772e..61e45b1 100644
 --- a/src/vue/MGuideChannel.vue
 +++ b/src/vue/MGuideChannel.vue
 @@ -20,10 +20,9 @@ const emit = defineEmits(['open-url'])
@@ -420,11 +707,11 @@ index 1a7772e..c38fe37 100644
 -      <h2 class="m-guide__label">{{ C.source }}</h2>
 -      <MGuideUpdate :locale="locale" :state="state" :callbacks="callbacks" @open-url="(url) => emit('open-url', url)" />
 -    </template>
-+    <p class="m-guide__note">EternalSunshine 1.0.0 · GitHub Releases</p>
++    <p class="m-guide__note">EternalReSunshine 1.1.0 · GitHub Releases</p>
    </div>
  </template>
 diff --git a/src/vue/MGuideFlow.vue b/src/vue/MGuideFlow.vue
-index 01f06af..7721b95 100644
+index 01f06af..a64a4dc 100644
 --- a/src/vue/MGuideFlow.vue
 +++ b/src/vue/MGuideFlow.vue
 @@ -200,7 +200,7 @@ const pickLocale = (value) => props.callbacks.setLocale?.(value)
@@ -451,7 +738,7 @@ index 01f06af..7721b95 100644
                <div v-if="pageId === 'intro'" class="m-guide__notes" data-guide-notes>
 -      <p data-note="support">{{ S.supportLine }}</p>
 -      <p v-if="errorsNotice" data-note="errors">{{ errorsParts[0] }}<button v-if="callbacks.openPrivacy" type="button" class="m-guide__notelink" data-note-link @click="callbacks.openPrivacy()">{{ C.errorsNoticeLink }}</button><template v-else>{{ C.errorsNoticeLink }}</template>{{ errorsParts[1] }}</p>
-+      <p>EternalSunshine 1.0.0 · GitHub Releases</p>
++      <p>EternalReSunshine 1.1.0 · GitHub Releases</p>
      </div>
              </div>
            </template>
@@ -500,6 +787,28 @@ index 544aac9..29e8801 100644
            </div>
          </div>
        </Transition>
+diff --git a/src/vue/MProductHero.vue b/src/vue/MProductHero.vue
+index d918160..8cf2ee8 100644
+--- a/src/vue/MProductHero.vue
++++ b/src/vue/MProductHero.vue
+@@ -5,14 +5,14 @@ import { PRODUCT } from '../about/data.js'
+ // The product's hero card, one component for the About page and the first screen of the first-run flow: 薇薇, the name and the slogan, centred on the card colour
+ // (the look `a` of MAbout; its styles are the `m-about__top--a` rules of about.css, nothing is restated here). The default slot is the row of actions under the slogan.
+ // `mascot` is the size of 薇薇 in px: the About page draws her at 96, the first screen where room is short a little smaller; the type and the padding are the same.
+-defineProps({ slogan: { type: String, required: true }, mascot: { type: Number, default: 96 } })
++defineProps({ title: { type: String, default: PRODUCT.name }, slogan: { type: String, required: true }, mascot: { type: Number, default: 96 } })
+ </script>
+ 
+ <template>
+-  <section class="m-about__top m-about__top--a" :aria-label="PRODUCT.name">
++  <section class="m-about__top m-about__top--a" :aria-label="title">
+     <MMascot class="m-about__mascot m-about__mascot--plain" :size="mascot" :style="mascot === 96 ? undefined : { width: `${mascot}px`, height: `${mascot}px` }" />
+     <div class="m-about__id">
+-      <h2 class="m-about__name">{{ PRODUCT.name }}</h2>
++      <h2 class="m-about__name">{{ title }}</h2>
+       <p class="m-about__slogan">{{ slogan }}</p>
+       <div v-if="$slots.default" class="m-about__actions"><slot /></div>
+     </div>
 diff --git a/src/vue/MTrayRow.vue b/src/vue/MTrayRow.vue
 index 7301065..80b3cf0 100644
 --- a/src/vue/MTrayRow.vue

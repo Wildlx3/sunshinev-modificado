@@ -34,6 +34,10 @@ En **Actions → EternalReSunshine para Windows x64 → Run workflow**, seleccio
 
 El panel y la web comprueban la versión del parche al solicitarlo en [GitHub Releases](https://github.com/Wildlx3/sunshinev-modificado/releases). Solo se admiten versiones estables de tres números. La API anónima no puede leer un repositorio privado. En ese caso el panel abre Releases en el navegador y la web ofrece el enlace. Inicia sesión con una cuenta que tenga acceso para comparar y descargar el ZIP. La aplicación no guarda credenciales de GitHub ni instala automáticamente paquetes del proyecto base.
 
+## Dependencias de Windows
+
+Aunque el host se compila con Clang, MSYS2 UCRT64 también necesita GCC y sus bibliotecas de ejecución. El archivo `sunshine.patch` fija los ocho paquetes de la familia GCC en `16.2.0-8` para que pacman los instale juntos. Al actualizar GCC, revisa las dependencias con versión exacta de `gcc` y `gcc-libs` y actualiza sus versiones y sumas SHA-256 en `scripts/ci/msys2-pins.txt` con los datos del [repositorio UCRT64](https://repo.msys2.org/mingw/ucrt64/).
+
 ## Caché de compilación
 
 La primera ejecución compila y guarda el panel, sus dependencias de Rust y hasta 2 GB de objetos de C y C++. Las siguientes consultan estas cachés antes de compilar. En el resumen de Actions se indica si se recuperó el panel y cuántas compilaciones aprovechó ccache. Las pruebas, el enlace del servidor, la creación del ZIP y su verificación siguen ejecutándose.

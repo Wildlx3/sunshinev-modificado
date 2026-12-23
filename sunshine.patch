@@ -236,10 +236,21 @@ index c23c053..ebe9d23 100644
      https_server.config.reuse_address = true;
      https_server.config.address = bind_address;
 diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
-index 115a01c..8470dcc 100644
+index 115a01c..9e1a368 100644
 --- a/src/platform/windows/misc.cpp
 +++ b/src/platform/windows/misc.cpp
-@@ -1587,6 +1587,31 @@ namespace platf {
+@@ -1556,8 +1556,8 @@ namespace platf {
+     return create_boost_child_from_results(ret, cmd, ec, process_info);
+   }
+ 
+-  HANDLE
+-  launch_gui_agent_process(std::error_code &ec) {
++  static HANDLE
++  launch_bundled_gui_process(std::error_code &ec, const std::wstring &argument) {
+     ec.clear();
+     std::wstring executable(32768, L'\0');
+     const auto executable_length = GetModuleFileNameW(
+@@ -1587,9 +1587,34 @@ namespace platf {
        return nullptr;
      }
  
@@ -250,7 +261,7 @@ index 115a01c..8470dcc 100644
 +      STARTUPINFOW startup {};
 +      startup.cb = sizeof(startup);
 +      PROCESS_INFORMATION process {};
-+      std::wstring command_line = L"\"" + gui_path.wstring() + L"\" --hidden";
++      std::wstring command_line = L"\"" + gui_path.wstring() + L"\" " + argument;
 +      if (!CreateProcessW(gui_path.c_str(), command_line.data(), nullptr, nullptr, FALSE,
 +                          CREATE_NO_WINDOW, nullptr, gui_dir.c_str(), &startup, &process)) {
 +        const DWORD launch_code = GetLastError();
@@ -270,7 +281,98 @@ index 115a01c..8470dcc 100644
 +    // Keep the existing user-session token handling for SYSTEM callers.
      auto environment = boost::this_process::environment();
      auto working_dir = gui_dir;
-     const auto command = "\"" + to_utf8(gui_path.wstring()) + "\" --hidden";
+-    const auto command = "\"" + to_utf8(gui_path.wstring()) + "\" --hidden";
++    const auto command = "\"" + to_utf8(gui_path.wstring()) + "\" " + to_utf8(argument);
+     auto child = run_command(false, false, command, working_dir, environment, nullptr, ec, nullptr);
+     if (ec) {
+       return nullptr;
+@@ -1608,6 +1633,37 @@ namespace platf {
+     return handle;
+   }
+ 
++  HANDLE
++  launch_gui_agent_process(std::error_code &ec) {
++    return launch_bundled_gui_process(ec, L"--hidden");
++  }
++
++  std::error_code
++  set_big_screen_open(bool open) {
++    std::error_code ec;
++    const auto handle = launch_bundled_gui_process(ec, open ? L"--desktop" : L"--close-desktop");
++    if (!handle) return ec;
++    // Opening is detached. Only wait for the close request to reach the panel.
++    if (!open) {
++      const auto result = WaitForSingleObject(handle, 5000);
++      if (result == WAIT_FAILED) {
++        ec = { static_cast<int>(GetLastError()), std::system_category() };
++      } else if (result == WAIT_TIMEOUT) {
++        ec = std::make_error_code(std::errc::timed_out);
++      } else {
++        DWORD code = 0;
++        if (!GetExitCodeProcess(handle, &code)) {
++          ec = { static_cast<int>(GetLastError()), std::system_category() };
++        } else if (code != 0) {
++          BOOST_LOG(warning) << "Big Screen close returned " << code;
++          ec = std::make_error_code(std::errc::io_error);
++        }
++      }
++    }
++    CloseHandle(handle);
++    return ec;
++  }
++
+   std::error_code
+   launch_gui_agent() {
+     std::error_code ec;
+diff --git a/src/platform/windows/misc.h b/src/platform/windows/misc.h
+index fcbda5a..69588ce 100644
+--- a/src/platform/windows/misc.h
++++ b/src/platform/windows/misc.h
+@@ -117,6 +117,10 @@ namespace platf {
+   std::error_code
+   launch_gui_agent();
+ 
++  /// Open the bundled Big Screen window or ask the panel to close it.
++  std::error_code
++  set_big_screen_open(bool open);
++
+   /**
+    * @brief Start the bundled GUI agent and return a process handle.
+    * @param ec Set when the agent cannot be started. Cleared on success.
+diff --git a/src/process.cpp b/src/process.cpp
+index 2ea10dc..a7885c3 100644
+--- a/src/process.cpp
++++ b/src/process.cpp
+@@ -321,6 +321,14 @@ namespace proc {
+     }
+ 
+     for (auto &cmd : _app.detached) {
++#ifdef _WIN32
++      if (!_app.elevated && cmd == default_apps::big_screen_open_cmd && !platf::is_running_as_system()) {
++        if (const auto error = platf::set_big_screen_open(true)) {
++          BOOST_LOG(warning) << "Couldn't open Big Screen: "sv << error.message();
++        }
++        continue;
++      }
++#endif
+       boost::filesystem::path working_dir = _app.working_dir.empty() ?
+                                               find_working_directory(cmd, _env) :
+                                               boost_path_from_utf8(_app.working_dir);
+@@ -427,6 +435,14 @@ namespace proc {
+       if (cmd.undo_cmd.empty()) {
+         continue;
+       }
++#ifdef _WIN32
++      if (!cmd.elevated && cmd.undo_cmd == default_apps::big_screen_close_cmd && !platf::is_running_as_system()) {
++        if (const auto error = platf::set_big_screen_open(false)) {
++          BOOST_LOG(warning) << "Couldn't close Big Screen: "sv << error.message();
++        }
++        continue;
++      }
++#endif
+ 
+       boost::filesystem::path working_dir = _app.working_dir.empty() ?
+                                               find_working_directory(cmd.undo_cmd, _env) :
 diff --git a/src/sparxie/runtime.cpp b/src/sparxie/runtime.cpp
 index 67d0eb2..7030c86 100644
 --- a/src/sparxie/runtime.cpp
@@ -423,6 +525,31 @@ index e682d54..2a4330f 100644
    }
  
    void
+diff --git a/src/tray/tray_http.cpp b/src/tray/tray_http.cpp
+index 3b77702..60cc02a 100644
+--- a/src/tray/tray_http.cpp
++++ b/src/tray/tray_http.cpp
+@@ -27,6 +27,7 @@
+ #include "src/platform/common.h"
+ #ifdef _WIN32
+   #include "src/platform/run_command.h"
++  #include "src/platform/windows/misc.h"
+ #endif
+ #include "src/process.h"
+ #include "src/thread_pool.h"
+@@ -340,6 +341,12 @@ namespace tray_http {
+      */
+     std::optional<std::string>
+     open_big_screen() {
++      if (!platf::is_running_as_system()) {
++        if (const auto error = platf::set_big_screen_open(true)) {
++          return "Foundation Desktop could not be started: " + error.message();
++        }
++        return std::nullopt;
++      }
+       boost::filesystem::path working_dir;
+       std::error_code ec;
+       auto child = platf::run_command(false, false, "assets/gui/sunshine-gui.exe --desktop"s, working_dir, boost::this_process::environment(), nullptr, ec, nullptr);
 diff --git a/src_assets/common/assets/web/components/common/HelpPromos.vue b/src_assets/common/assets/web/components/common/HelpPromos.vue
 index 983db9d..722583c 100644
 --- a/src_assets/common/assets/web/components/common/HelpPromos.vue
@@ -453,14 +580,14 @@ index 983db9d..722583c 100644
    </div>
  </template>
 diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
-index dd788fe..30942d4 100644
+index dd788fe..fe67637 100644
 --- a/src_assets/common/assets/web/components/common/VersionCard.vue
 +++ b/src_assets/common/assets/web/components/common/VersionCard.vue
 @@ -27,6 +27,7 @@
        <MSeg v-if="updates.length > 1" :model-value="selected" block :options="channelOptions" :label="$t('index.check_updates')" @update:model-value="pickChannel" />
      </template>
      <template #notice>
-+      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.2 · GitHub Releases</a>
++      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.3 · GitHub Releases</a>
        <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
        <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
      </template>
@@ -569,7 +696,7 @@ index 9afc353..e430bca 100644
  }
  
 diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
-index b3e9492..c54e2be 100644
+index b3e9492..d8d794f 100644
 --- a/src_assets/common/assets/web/composables/useVersion.js
 +++ b/src_assets/common/assets/web/composables/useVersion.js
 @@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
@@ -634,7 +761,7 @@ index b3e9492..c54e2be 100644
 -      notifyPreReleases.value = toBoolean(config.notify_pre_releases)
 -      version.value = new SunshineVersion(null, config.version)
 +      notifyPreReleases.value = false
-+      version.value = new SunshineVersion(null, '1.1.2')
++      version.value = new SunshineVersion(null, '1.1.3')
        // the build record is a nicety: an older host without it, or a failed read, never fails the version check
        try {
          const record = await apiJson('/api/version')
@@ -1189,7 +1316,7 @@ index bedf5d9..af89588 100644
 +  assert.ok(about.includes("['available', 'error'].includes(update.state.value)"))
  })
 diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
-index 52ebcfb..68535f7 100644
+index 52ebcfb..744af9a 100644
 --- a/src_assets/common/assets/web/tests/useVersion.test.js
 +++ b/src_assets/common/assets/web/tests/useVersion.test.js
 @@ -4,6 +4,7 @@ import test from 'node:test'
@@ -1299,11 +1426,11 @@ index 52ebcfb..68535f7 100644
 -    assert.equal(same.installedVersionNotStable.value, false, installed)
 -    assert.equal(same.stableBuildAvailable.value, false, installed)
 +test('compares the patch version independently of Foundation build dates', async (t) => {
-+  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', false], ['v1.1.3', true], ['v1.10.0', true], ['v0.9.0', false]]) {
++  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', false], ['v1.1.3', false], ['v1.1.4', true], ['v1.10.0', true], ['v0.9.0', false]]) {
 +    hostWith(t, { stable, build: { dirty: false } })
 +    const state = useVersion()
 +    await state.fetchVersions({ version: '2026.1222.9999' }, true)
-+    assert.equal(state.version.value.version, '1.1.2')
++    assert.equal(state.version.value.version, '1.1.3')
 +    assert.equal(state.stableBuildAvailable.value, expected, stable)
    }
 -

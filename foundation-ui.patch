@@ -333,7 +333,7 @@ index ec75b1f..2d025a8 100644
    divider, { t: 'support' },
  ]
 diff --git a/src/vue/MAbout.vue b/src/vue/MAbout.vue
-index 8c3ca1c..c22ce25 100644
+index 8c3ca1c..fada45a 100644
 --- a/src/vue/MAbout.vue
 +++ b/src/vue/MAbout.vue
 @@ -23,10 +23,9 @@ import { announcementTexts } from './announcementTexts.js'
@@ -410,7 +410,7 @@ index 8c3ca1c..c22ce25 100644
    <MPage :title="T.title" class="m-about" :class="{ 'm-about--friends': friends }" :updated="update.checkedAt || 0" :refreshing="update.state === 'checking'" refreshable :locale="locale" @refresh="emit('check')">
 +    <MSection>
 +      <MGroup>
-+        <MItem icon="verified" title="Parche de EternalReSunshine 1.1.2" :text="'Foundation Sunshine ' + BASE_VERSION + ' · 6b66314222be'" />
++        <MItem icon="verified" title="Parche de EternalReSunshine 1.1.3" :text="'Foundation Sunshine ' + BASE_VERSION + ' · 6b66314222be'" />
 +        <MItem action icon="open_in_new" title="GitHub Releases · EternalReSunshine" text="Wildlx3/sunshinev-modificado" @click="open('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +      </MGroup>
 +    </MSection>
@@ -524,7 +524,7 @@ index 8c3ca1c..c22ce25 100644
      <!-- the easter egg: 薇薇 centred at the end of the page with her slogan under her; a click gives a speech bubble with one of a few short lines,
           six quick clicks bring the pixel friends -->
 diff --git a/src/vue/MCaptionVersion.vue b/src/vue/MCaptionVersion.vue
-index 9774be2..7bd98c9 100644
+index 9774be2..b0d10e5 100644
 --- a/src/vue/MCaptionVersion.vue
 +++ b/src/vue/MCaptionVersion.vue
 @@ -20,7 +20,7 @@ const props = defineProps({
@@ -532,7 +532,7 @@ index 9774be2..7bd98c9 100644
  const emit = defineEmits(['copied', 'open-update'])
  const T = computed(() => captionTexts(props.locale, props.texts))
 -const view = computed(() => titleVersionView({ version: props.version, build: props.build }))
-+const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.1.2', full: 'EternalReSunshine 1.1.2', test: false, testFrom: '' }))
++const view = computed(() => ({ ...titleVersionView({ version: props.version, build: props.build }), short: '1.1.3', full: 'EternalReSunshine 1.1.3', test: false, testFrom: '' }))
  const tip = computed(() => `${titleVersionTip(view.value, T.value)}\n${T.value.copyHint}`)
  const updateShort = computed(() => shortVersion(props.update))
  const updateTip = computed(() => fill(T.value.updateTip, { version: props.update }))
@@ -733,7 +733,7 @@ index 436cc52..49ad683 100644
 -  </MDialog>
  </template>
 diff --git a/src/vue/MGuideChannel.vue b/src/vue/MGuideChannel.vue
-index 1a7772e..121c338 100644
+index 1a7772e..0c500e8 100644
 --- a/src/vue/MGuideChannel.vue
 +++ b/src/vue/MGuideChannel.vue
 @@ -20,10 +20,9 @@ const emit = defineEmits(['open-url'])
@@ -756,11 +756,11 @@ index 1a7772e..121c338 100644
 -      <h2 class="m-guide__label">{{ C.source }}</h2>
 -      <MGuideUpdate :locale="locale" :state="state" :callbacks="callbacks" @open-url="(url) => emit('open-url', url)" />
 -    </template>
-+    <p class="m-guide__note">EternalReSunshine 1.1.2 · GitHub Releases</p>
++    <p class="m-guide__note">EternalReSunshine 1.1.3 · GitHub Releases</p>
    </div>
  </template>
 diff --git a/src/vue/MGuideFlow.vue b/src/vue/MGuideFlow.vue
-index 01f06af..f254937 100644
+index 01f06af..bcde6d8 100644
 --- a/src/vue/MGuideFlow.vue
 +++ b/src/vue/MGuideFlow.vue
 @@ -200,7 +200,7 @@ const pickLocale = (value) => props.callbacks.setLocale?.(value)
@@ -787,7 +787,7 @@ index 01f06af..f254937 100644
                <div v-if="pageId === 'intro'" class="m-guide__notes" data-guide-notes>
 -      <p data-note="support">{{ S.supportLine }}</p>
 -      <p v-if="errorsNotice" data-note="errors">{{ errorsParts[0] }}<button v-if="callbacks.openPrivacy" type="button" class="m-guide__notelink" data-note-link @click="callbacks.openPrivacy()">{{ C.errorsNoticeLink }}</button><template v-else>{{ C.errorsNoticeLink }}</template>{{ errorsParts[1] }}</p>
-+      <p>EternalReSunshine 1.1.2 · GitHub Releases</p>
++      <p>EternalReSunshine 1.1.3 · GitHub Releases</p>
      </div>
              </div>
            </template>

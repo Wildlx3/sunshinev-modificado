@@ -204,6 +204,42 @@ index c23c053..ebe9d23 100644
  
      https_server.config.reuse_address = true;
      https_server.config.address = bind_address;
+diff --git a/src/platform/windows/misc.cpp b/src/platform/windows/misc.cpp
+index 115a01c..8470dcc 100644
+--- a/src/platform/windows/misc.cpp
++++ b/src/platform/windows/misc.cpp
+@@ -1587,6 +1587,31 @@ namespace platf {
+       return nullptr;
+     }
+ 
++    // Standalone: the bundled panel is a child of this host, not a game.
++    // Do not request CREATE_BREAKAWAY_FROM_JOB: a constrained parent can
++    // deny it even when the interactive user may run the panel normally.
++    if (!is_running_as_system()) {
++      STARTUPINFOW startup {};
++      startup.cb = sizeof(startup);
++      PROCESS_INFORMATION process {};
++      std::wstring command_line = L"\"" + gui_path.wstring() + L"\" --hidden";
++      if (!CreateProcessW(gui_path.c_str(), command_line.data(), nullptr, nullptr, FALSE,
++                          CREATE_NO_WINDOW, nullptr, gui_dir.c_str(), &startup, &process)) {
++        const DWORD launch_code = GetLastError();
++        ec = { static_cast<int>(launch_code), std::system_category() };
++        BOOL in_job = FALSE;
++        const bool known = IsProcessInJob(GetCurrentProcess(), nullptr, &in_job) != FALSE;
++        BOOST_LOG(error) << "Portable GUI launch failed: " << to_utf8(gui_path.wstring())
++                         << " (Win32 " << launch_code << ", job=" << (known ? (in_job ? "yes" : "no") : "unknown") << ")";
++        return nullptr;
++      }
++      CloseHandle(process.hThread);
++      BOOST_LOG(info) << "Portable GUI started with host permissions, PID " << process.dwProcessId;
++      // Transfer the original handle to the supervisor, avoiding a PID reopen.
++      return process.hProcess;
++    }
++
++    // Keep the existing user-session token handling for SYSTEM callers.
+     auto environment = boost::this_process::environment();
+     auto working_dir = gui_dir;
+     const auto command = "\"" + to_utf8(gui_path.wstring()) + "\" --hidden";
 diff --git a/src/sparxie/runtime.cpp b/src/sparxie/runtime.cpp
 index 67d0eb2..7030c86 100644
 --- a/src/sparxie/runtime.cpp
@@ -386,14 +422,14 @@ index 983db9d..722583c 100644
    </div>
  </template>
 diff --git a/src_assets/common/assets/web/components/common/VersionCard.vue b/src_assets/common/assets/web/components/common/VersionCard.vue
-index dd788fe..bcf63d2 100644
+index dd788fe..30942d4 100644
 --- a/src_assets/common/assets/web/components/common/VersionCard.vue
 +++ b/src_assets/common/assets/web/components/common/VersionCard.vue
 @@ -27,6 +27,7 @@
        <MSeg v-if="updates.length > 1" :model-value="selected" block :options="channelOptions" :label="$t('index.check_updates')" @update:model-value="pickChannel" />
      </template>
      <template #notice>
-+      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.1 · GitHub Releases</a>
++      <a href="https://github.com/Wildlx3/sunshinev-modificado/releases" target="_blank" rel="noopener noreferrer">EternalReSunshine 1.1.2 · GitHub Releases</a>
        <MBanner v-if="buildVersionIsDirty" tone="info" icon="code">{{ $t('index.version_dirty') }}</MBanner>
        <MBanner v-if="installedVersionNotStable" tone="info" icon="info">{{ $t('index.installed_version_not_stable') }}</MBanner>
      </template>
@@ -502,7 +538,7 @@ index 9afc353..e430bca 100644
  }
  
 diff --git a/src_assets/common/assets/web/composables/useVersion.js b/src_assets/common/assets/web/composables/useVersion.js
-index b3e9492..8d7ad80 100644
+index b3e9492..c54e2be 100644
 --- a/src_assets/common/assets/web/composables/useVersion.js
 +++ b/src_assets/common/assets/web/composables/useVersion.js
 @@ -4,7 +4,7 @@ import SunshineVersion from '../sunshine_version.js'
@@ -567,7 +603,7 @@ index b3e9492..8d7ad80 100644
 -      notifyPreReleases.value = toBoolean(config.notify_pre_releases)
 -      version.value = new SunshineVersion(null, config.version)
 +      notifyPreReleases.value = false
-+      version.value = new SunshineVersion(null, '1.1.1')
++      version.value = new SunshineVersion(null, '1.1.2')
        // the build record is a nicety: an older host without it, or a failed read, never fails the version check
        try {
          const record = await apiJson('/api/version')
@@ -1122,7 +1158,7 @@ index bedf5d9..af89588 100644
 +  assert.ok(about.includes("['available', 'error'].includes(update.state.value)"))
  })
 diff --git a/src_assets/common/assets/web/tests/useVersion.test.js b/src_assets/common/assets/web/tests/useVersion.test.js
-index 52ebcfb..8707446 100644
+index 52ebcfb..68535f7 100644
 --- a/src_assets/common/assets/web/tests/useVersion.test.js
 +++ b/src_assets/common/assets/web/tests/useVersion.test.js
 @@ -4,6 +4,7 @@ import test from 'node:test'
@@ -1232,11 +1268,11 @@ index 52ebcfb..8707446 100644
 -    assert.equal(same.installedVersionNotStable.value, false, installed)
 -    assert.equal(same.stableBuildAvailable.value, false, installed)
 +test('compares the patch version independently of Foundation build dates', async (t) => {
-+  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', true], ['v1.10.0', true], ['v0.9.0', false]]) {
++  for (const [stable, expected] of [['v1.1.0', false], ['v1.1.1', false], ['v1.1.2', false], ['v1.1.3', true], ['v1.10.0', true], ['v0.9.0', false]]) {
 +    hostWith(t, { stable, build: { dirty: false } })
 +    const state = useVersion()
 +    await state.fetchVersions({ version: '2026.1222.9999' }, true)
-+    assert.equal(state.version.value.version, '1.1.1')
++    assert.equal(state.version.value.version, '1.1.2')
 +    assert.equal(state.stableBuildAvailable.value, expected, stable)
    }
 -

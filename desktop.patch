@@ -908,7 +908,7 @@ index 979130f..113110c 100644
              assert!(MENU.contains(&format!("\"{id}\"")), "menu.rs has no '{id}'");
          }
 diff --git a/src-tauri/src/update.rs b/src-tauri/src/update.rs
-index a321545..d79b314 100644
+index a321545..8e73030 100644
 --- a/src-tauri/src/update.rs
 +++ b/src-tauri/src/update.rs
 @@ -399,61 +399,44 @@ pub async fn check_for_updates_internal(
@@ -965,7 +965,7 @@ index a321545..d79b314 100644
 -            info.is_latest = true;
 -            info.latest_note = note.map(|note| note.code().to_string());
 -            return Ok(Some(info));
-+const PATCH_VERSION: &str = "1.1.1";
++const PATCH_VERSION: &str = "1.1.2";
 +const PATCH_RELEASES: &str = "https://github.com/Wildlx3/sunshinev-modificado/releases";
 +
 +fn patch_version(tag: &str) -> Option<[u32; 3]> {
@@ -1683,7 +1683,7 @@ index 6640e1b..cceb082 100644
          };
          info!("📝 更新偏好设置: 包含预发布版本 = {include}");
 diff --git a/src-tauri/tauri.conf.json b/src-tauri/tauri.conf.json
-index e31ac8e..d1ca325 100644
+index e31ac8e..42c7913 100644
 --- a/src-tauri/tauri.conf.json
 +++ b/src-tauri/tauri.conf.json
 @@ -1,7 +1,7 @@
@@ -1692,7 +1692,7 @@ index e31ac8e..d1ca325 100644
 -  "productName": "Sunshine GUI",
 -  "version": "0.0.0-dev",
 +  "productName": "EternalReSunshine",
-+  "version": "1.1.1",
++  "version": "1.1.2",
    "identifier": "com.212333.app",
    "build": {
      "beforeDevCommand": "npm run dev:renderer",
@@ -1748,7 +1748,7 @@ index 39cbf79..239cebb 100644
  
  test('the Panel has no 退出登录 row: the WebUI keeps its own log out in a browser', () => {
 diff --git a/src/renderer/components/ControlPanelPage.vue b/src/renderer/components/ControlPanelPage.vue
-index 15e39e2..6b2e03b 100644
+index 15e39e2..c06d8dd 100644
 --- a/src/renderer/components/ControlPanelPage.vue
 +++ b/src/renderer/components/ControlPanelPage.vue
 @@ -8,27 +8,12 @@
@@ -1756,7 +1756,7 @@ index 15e39e2..6b2e03b 100644
        <MSection :title="t.sidebar.softwareUpdate">
          <MGroup>
 -          <MItem icon="info" :title="t.sidebar.currentVersion" :text="currentVersion">
-+          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.1">
++          <MItem icon="info" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.2">
              <template #trail><MButton variant="tonal" icon="refresh" :loading="checkingUpdate" @click="checkUpdate">{{ t.sidebar.checkUpdate }}</MButton></template>
            </MItem>
            <MItem icon="schedule" :title="t.sidebar.lastCheck" :text="lastCheck.text() || t.sidebar.notChecked" />
@@ -2336,7 +2336,7 @@ index 4639b9c..4b67eb3 100644
      <MDialog :model-value="!!revoking" :title="fs.revoke" icon="delete" tone="warning" @update:model-value="(v) => { if (!v) revoking = null }">
        <p>{{ revoking && fs.revokeConfirm.replace('{name}', revoking.name || revoking.id) }}</p>
 diff --git a/src/renderer/components/UpdateDialog.vue b/src/renderer/components/UpdateDialog.vue
-index d4625e1..5e26dd9 100644
+index d4625e1..f6ff160 100644
 --- a/src/renderer/components/UpdateDialog.vue
 +++ b/src/renderer/components/UpdateDialog.vue
 @@ -1,416 +1,22 @@
@@ -2383,7 +2383,7 @@ index d4625e1..5e26dd9 100644
 -  </MUpdateSheet>
 +  <MSheet v-model="visible" title="EternalReSunshine · GitHub Releases" :close-label="t.updateDialog.close">
 +    <MGroup>
-+      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.1" />
++      <MItem icon="verified" :title="t.sidebar.currentVersion" text="EternalReSunshine 1.1.2" />
 +      <MItem action icon="open_in_new" :title="t.sidebar.stableChannel" :text="updateInfo?.version || 'GitHub Releases'" @click="openExternalUrl('https://github.com/Wildlx3/sunshinev-modificado/releases/latest')" />
 +    </MGroup>
 +  </MSheet>
@@ -3061,7 +3061,7 @@ index 647327d..97525f6 100644
              <MItem v-for="c in COLORS" :key="c.key" :icon="c.icon" :title="r[c.label]" :value="'#' + config[c.key]">
                <template #trail><label class="m-rtss__color"><span :style="{ background: '#' + config[c.key] }" /><input type="color" :value="'#' + config[c.key]" :aria-label="r[c.label]" @change="config[c.key] = $event.target.value.slice(1).toUpperCase()" /></label></template>
 diff --git a/src/renderer/components/m3e/aboutChannel.test.js b/src/renderer/components/m3e/aboutChannel.test.js
-index 9a9b931..917763d 100644
+index 9a9b931..4e61984 100644
 --- a/src/renderer/components/m3e/aboutChannel.test.js
 +++ b/src/renderer/components/m3e/aboutChannel.test.js
 @@ -4,14 +4,48 @@ import { readFileSync } from 'node:fs'
@@ -3082,7 +3082,7 @@ index 9a9b931..917763d 100644
 +  assert.doesNotMatch(read('./AboutPage.vue'), /:update-channel=|@channel-change=/)
 +  assert.doesNotMatch(read('../SidebarMenu.vue'), /@channel-change=/)
 +  const about = read('../../../../node_modules/foundation-ui/src/vue/MAbout.vue')
-+  assert.match(about, /Parche de EternalReSunshine 1\.1\.1/)
++  assert.match(about, /Parche de EternalReSunshine 1\.1\.2/)
 +  assert.match(about, /Foundation Sunshine .*6b66314222be/)
 +  assert.match(about, /T.developers/)
 +  assert.match(about, /T.contributorsAll.*open\(CONTRIBUTORS_URL\)/)
